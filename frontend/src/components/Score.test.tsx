@@ -190,7 +190,7 @@ describe("Score — coincident marks (VU-21)", () => {
     expect(text).not.toContain("000000000001");
     // SR-2 — every column has a head naming it.
     const heads = within(readout()).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads).toEqual(["Job", "Status", "Started", "Trigger", "Runner", "Duration", "Trace", "Open"]);
+    expect(heads).toEqual(["Job", "Status", "Started", "Triggered By", "Runner", "Duration", "Trace", "Open"]);
     const links = within(readout()).getAllByRole("link", { name: "View run" });
     expect(links).toHaveLength(2);
     // Members list worst-first, so assert on the set of hrefs, not the order.

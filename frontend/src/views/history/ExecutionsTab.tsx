@@ -19,7 +19,7 @@ import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
-import { TRIGGER_WORDS, inWorkflow, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { TRIGGERED_BY, TRIGGER_WORDS, inWorkflow, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
 import { Reason } from "../../components/Reason";
 import { shortId } from "../../utils/ids";
 import { byCount } from "../../utils/words";
@@ -223,7 +223,7 @@ const TYPES = ["All", ...RUN_TYPES];
 // is a *workflow-run* display status — the runs.status CHECK has no such value
 // (migration 260) — so an option for it on this tab could never match a row.
 // The Workflow Runs filter is where it belongs, and F-1 gave it one.
-const RESULTS = ["All", ...["success", "warning", "danger", "skipped", "running"].map((s) => statusLabel(s))];
+const RESULTS = ["All", ...["success", "warning", "danger", "skipped", "queued", "running"].map((s) => statusLabel(s))];
 
 // RX-22 — the "stopped by a human" filter's two-way label/wire mapping. The wire
 // values are the ?stopped= booleans the server reads (killedBy IS NOT NULL / IS
@@ -652,7 +652,7 @@ export function ExecutionsTab() {
     { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.completedAt) },
     {
       key: "user",
-      label: "User",
+      label: TRIGGERED_BY,
       sortKey: "user",
       width: COL_W.user,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
@@ -713,7 +713,7 @@ export function ExecutionsTab() {
             can produce a run of any result and "why did this run?" is the
             question the implicit reaction graph otherwise leaves unanswerable. */}
         <FilterSelect
-          label="Trigger"
+          label={TRIGGERED_BY}
           value={TRIGGER_LABELS[triggerFilter] ?? TRIGGER_ALL}
           options={Object.values(TRIGGER_LABELS)}
           onChange={(v) => setTriggerFilter(TRIGGER_WIRE[v] ?? "")}
@@ -960,8 +960,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
               the reverse is a query, and an operator mid-incident needs whichever
               one they are standing on. */}
           {d.reactedToRunId && (
-            <Field label="Triggered by">
-              <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
+            <Field label={TRIGGERED_BY}>
+              Reaction to <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
             </Field>
           )}
           <Field label="Set off">
@@ -987,7 +987,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
           <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
           <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
           <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
-          <Field label="Triggered By">
+          {/* A run a reaction started says so above, with the link. */}
+          {!d.reactedToRunId && <Field label={TRIGGERED_BY}>
             {d.workflowTraceId ? (
               <>
                 Workflow step of <WorkflowRunLink run={d} />
@@ -995,7 +996,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
             ) : (
               runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })
             )}
-          </Field>
+          </Field>}
           {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
           {/* CAL — the structured provenance of the suppression, named so the
               audit answer is legible on the row itself and not only in the filter. */}

@@ -121,7 +121,7 @@ describe("Jobs — stop dispositions (RX-4)", () => {
     const q = await renderJobs();
     await openStopDialog(q);
 
-    for (const label of ["Stopped", "Failed", "Success", "Warning"]) {
+    for (const label of ["Stopped", "Failed", "Success", "Warn"]) {
       expect(q.getByRole("button", { name: label })).toBeTruthy();
     }
   });

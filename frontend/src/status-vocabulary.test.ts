@@ -3,14 +3,13 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { statusLabel, jobStatusLabel } from "./components/ui";
+import { statusLabel } from "./components/ui";
 
 // G-4 — drift guard for the STATUS VOCABULARY, in the spirit of
 // radius-tokens.test.ts and type-scale.test.ts, and it exists because the thing
 // it guards has already gone wrong four separate times.
 //
-// One concept, one word. `statusLabel` (and its job-state sibling
-// `jobStatusLabel`) is the only thing allowed to turn a wire status into the
+// One concept, one word. `statusLabel` is the only thing allowed to turn a wire status into the
 // word an operator reads. Every drift the E-4 audit found had the same shape: a
 // second copy of one of those words, typed by hand somewhere else.
 //
@@ -31,7 +30,7 @@ import { statusLabel, jobStatusLabel } from "./components/ui";
 // always a label that should have come from the function.
 //
 // If you are adding a genuinely new use, the fix is nearly always to call
-// statusLabel/jobStatusLabel rather than to add an exemption below.
+// statusLabel rather than to add an exemption below.
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 
@@ -50,10 +49,7 @@ function sourceFiles(dir: string): string[] {
 // defect this file guards against, one level up.
 const CANONICAL_WORDS = [
   ...new Set(
-    ["success", "danger", "failure", "failed", "killed", "warning", "skipped", "cancelled", "running", "queued", "paused", "idle"].flatMap((s) => [
-      statusLabel(s),
-      jobStatusLabel(s),
-    ]),
+    ["success", "danger", "failure", "failed", "killed", "warning", "skipped", "cancelled", "running", "queued", "paused", "idle"].map((s) => statusLabel(s)),
   ),
 ];
 
@@ -124,7 +120,7 @@ describe("status vocabulary (G-4)", () => {
     expect(CANONICAL_WORDS).toContain("Failed");
     expect(CANONICAL_WORDS).toContain("Warn");
     expect(CANONICAL_WORDS).toContain("Cancelled");
-    expect(CANONICAL_WORDS).toContain("Queued"); // jobStatusLabel only — the queued fold
+    expect(CANONICAL_WORDS).toContain("Queued");
     expect(CANONICAL_WORDS.length).toBeGreaterThan(6);
   });
 
@@ -162,7 +158,7 @@ describe("status vocabulary (G-4)", () => {
     expect(
       offenders,
       `a user-visible status word is being typed rather than produced by the canonical function:\n  ${offenders.join("\n  ")}\n` +
-        `Call statusLabel(wireValue) — or jobStatusLabel(wireValue) for a JOB state, which does not fold queued into Running. ` +
+        `Call statusLabel(wireValue). ` +
         `That is what keeps one screen from disagreeing with the next; see the header of this file for the four times it already has.`,
     ).toEqual([]);
   });

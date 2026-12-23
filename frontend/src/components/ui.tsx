@@ -51,7 +51,9 @@ export function statusTone(status?: string | null): { color: string; bg: string 
 
 // statusLabel is the canonical display vocabulary (V1.1-4). One labelled set
 // across the app — Success · Failed · Warn · Skipped · Running · Paused — with
-// the raw wire/DB aliases folded in (killed→Failed, queued→Running, ok→Success).
+// the raw wire/DB aliases folded in (killed→Failed, ok→Success). 2.7.2 (P12-6): queued is
+// its own word, for a run as for a job: a run nobody has taken said "Running"
+// beside a log that said it was waiting to start.
 // `idle` is a job state (never a run result). Unknown values are title-cased.
 export function statusLabel(status?: string | null): string {
   switch (status) {
@@ -72,8 +74,9 @@ export function statusLabel(status?: string | null): string {
     case "cancelled":
       return "Cancelled";
     case "running":
-    case "queued":
       return "Running";
+    case "queued":
+      return "Queued";
     case "paused":
       return "Paused";
     case "idle":
@@ -98,29 +101,8 @@ export const KILL_OUTCOMES: { value: KillOutcome; label: string; hint: string }[
   { value: "killed", label: "Stopped", hint: "Unclassified — a human ended it, nothing asserted about the work. Counts as a failure in health and History filters, exactly as today." },
   { value: "failure", label: "Failed", hint: "The work was going wrong. Same status a genuine failure would record." },
   { value: "success", label: "Success", hint: "The work was effectively done. In a workflow this lets the remaining steps proceed." },
-  { value: "warning", label: "Warning", hint: "Completed, but not cleanly." },
+  { value: "warning", label: "Warn", hint: "Completed, but not cleanly." },
 ];
-
-// jobStatusLabel is statusLabel's sibling for *job* states specifically. It
-// differs in one place: it does NOT fold queued→Running. A job whose next run
-// is merely queued should read "Queued" — the Dashboard can simultaneously show
-// "Running Now: 0", so collapsing the two would be wrong. Idle · Queued ·
-// Paused · Running for job states; anything else (a job surfacing a terminal
-// last-result) delegates to statusLabel.
-export function jobStatusLabel(status?: string | null): string {
-  switch (status) {
-    case "idle":
-      return "Idle";
-    case "queued":
-      return "Queued";
-    case "paused":
-      return "Paused";
-    case "running":
-      return "Running";
-    default:
-      return statusLabel(status);
-  }
-}
 
 // matchesStatus is the canonical *filter* predicate, and the reason there is no
 // second alias table anywhere (VF-9/F-3). A status filter shows the operator a

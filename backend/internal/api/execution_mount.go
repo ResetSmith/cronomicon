@@ -6215,9 +6215,8 @@ func dbStatusFilter(col, display string) (string, []any) {
 // Cancelled. Folding the flag in here is what makes "pick a label, get rows
 // carrying that label" true.
 //
-// 'running' additionally groups queued, because the UI's canonical statusLabel
-// folds the pair into one word: a queued run's badge says Running, so the
-// Running filter has to return it.
+// 'running' additionally groups queued: a workflow's run is never stored so
+// today, and one that was would otherwise match no filter at all.
 func workflowStatusFilter(display string) (string, []any) {
 	switch display {
 	case "cancelled":

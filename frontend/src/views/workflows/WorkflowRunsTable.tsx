@@ -14,7 +14,7 @@ import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filt
 import { Btn, DetailCell, ExpandChevron, HoverTr, LIST_MAX_H, SkeletonRows, TableSurface, statusLabel } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
 import { fmtStamp } from "../../utils/datetime";
-import { runTrigger } from "../../components/runVocabulary";
+import { TRIGGERED_BY, runTrigger } from "../../components/runVocabulary";
 
 interface WorkflowRun {
   /** 2.7.2: how it was started (TriggerKind). */
@@ -45,8 +45,8 @@ interface WorkflowRun {
 // Each entry is now a wire value the server filters on, shown under the exact
 // label statusLabel gives the row itself: pick Failed, get rows that say Failed.
 //
-// `queued` is deliberately absent: statusLabel folds it into Running, and the
-// server groups the pair, so it is one option rather than two labelled the same.
+// `queued` is deliberately absent: a workflow's run is never stored so, and an
+// option for it could match no row.
 // `cancelled` is present and works — see workflowStatusFilter in
 // execution_mount.go, which had to fold the cancelled flag in for it to.
 const STATUS_WIRE = ["running", "success", "warning", "danger", "skipped", "cancelled"] as const;
@@ -290,7 +290,7 @@ export function WorkflowRunsTable({
           { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w: WorkflowRun) => fmtStamp(w.completedAt) },
           {
             key: "user",
-            label: "Triggered By",
+            label: TRIGGERED_BY,
             sortKey: "user",
             width: COL_W.user,
             tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },

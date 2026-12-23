@@ -75,7 +75,7 @@ export function TraceId({ id, color }: { id?: string | null; color?: string }) {
 // History result/status badge — renders the canonical six-state vocabulary
 // (V1.1-4): Success · Failed · Warn · Skipped · Running · Paused. Colour + label
 // come from the single shared source (components/ui) so every status surface
-// reads the same. `queued` shows as Running; `running` keeps the pulsing dot.
+// reads the same. `running` keeps the pulsing dot.
 // 2.7.2 (F3): History's badge IS the kit's Badge (a border for the quiet
 // states, the 7px dot, the glow while running), so a Skipped run looks the
 // same on Jobs, Recent runs and History. It drew its own: a tinted fill, a

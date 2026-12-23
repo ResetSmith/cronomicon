@@ -110,14 +110,14 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
 
   it("names each run's job, and puts a failed run's exit code beside its result instead of in a column", () => {
     render(<RecentRuns runs={RUNS} loading={false} error={null} showJob />);
-    expect(heads()).toEqual(["Trace", "Job", "Result", "Started", "Duration", "By"]);
+    expect(heads()).toEqual(["Trace", "Job", "Result", "Started", "Duration", "Triggered By"]);
     expect(screen.getByText("deploy-web")).toBeTruthy();
     expect(screen.getByText("db-migrate")).toBeTruthy();
     expect(screen.getByTitle("Exit code 1").textContent).toBe("1");
     // Without it the columns are as they were.
     cleanup();
     render(<RecentRuns runs={RUNS} loading={false} error={null} />);
-    expect(heads()).toEqual(["Trace", "Result", "Started", "Duration", "Exit", "By"]);
+    expect(heads()).toEqual(["Trace", "Result", "Started", "Duration", "Exit", "Triggered By"]);
   });
 
   it("keeps its footer when filling, with one page size and so no size chooser", () => {

@@ -5,7 +5,7 @@ import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, s
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
-import { runTrigger } from "./runVocabulary";
+import { TRIGGERED_BY, runTrigger } from "./runVocabulary";
 import { Reason } from "./Reason";
 
 // Shared run-history UI extracted from Jobs.tsx (v0.47.21) so the Runners view
@@ -247,7 +247,7 @@ export function RecentRuns({
                 <col style={{ width: 170 }} />
                 <col style={{ width: 74 }} />
                 <col style={{ width: 80 }} />
-                {withBy && <col style={{ width: 104 }} />}
+                {withBy && <col style={{ width: 116 }} />}
               </colgroup>
             )}
             <thead>
@@ -259,7 +259,7 @@ export function RecentRuns({
                 <th style={runTh(!expanded)}>Duration</th>
                 {!showJob && <th style={runTh(!expanded)}>Exit</th>}
                 {withRunner && <th style={runTh(!expanded)}>Runner</th>}
-                {withBy && <th style={runTh(!expanded)}>By</th>}
+                {withBy && <th style={runTh(!expanded)}>{TRIGGERED_BY}</th>}
               </tr>
             </thead>
             <tbody>

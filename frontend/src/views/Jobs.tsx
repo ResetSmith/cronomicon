@@ -15,7 +15,7 @@ import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
+import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
   DocLink,
   When,
   codeBlock,
@@ -65,12 +65,12 @@ type ReferenceBinding = components["schemas"]["ReferenceBinding"];
 // Workflows, for one status, on two catalogs of the same shape.
 const TABS = [
   { key: "all", label: "All" },
-  { key: "running", label: jobStatusLabel("running") },
-  { key: "success", label: jobStatusLabel("success") },
+  { key: "running", label: statusLabel("running") },
+  { key: "success", label: statusLabel("success") },
   // 2.7.2 (item 25, UN-Q18): a job whose last run warned is Warn, not Failed.
-  { key: "warning", label: jobStatusLabel("warning") },
-  { key: "danger", label: jobStatusLabel("danger") },
-  { key: "paused", label: jobStatusLabel("paused") },
+  { key: "warning", label: statusLabel("warning") },
+  { key: "danger", label: statusLabel("danger") },
+  { key: "paused", label: statusLabel("paused") },
 ] as const;
 
 
@@ -655,7 +655,7 @@ export function Jobs() {
       tdStyle: { fontFamily: c.mono, color: c.textSec, whiteSpace: "nowrap" },
       cell: ({ job: j }) => (
         <>
-          {j.status === "paused" ? `⏸ ${jobStatusLabel("paused")}` : j.schedule ?? "manual"}
+          {j.status === "paused" ? `⏸ ${statusLabel("paused")}` : j.schedule ?? "manual"}
           {(j.scheduleCount ?? 0) > 1 && (
             <span
               title={`${j.scheduleCount} schedule entries`}
@@ -705,7 +705,7 @@ export function Jobs() {
       sortKey: "status",
       width: JOB_COL_W.status,
       fixed: true,
-      cell: ({ job: j }) => (j.status ? <Badge status={j.status} label={jobStatusLabel(j.status)} /> : <EmptyCell />),
+      cell: ({ job: j }) => (j.status ? <Badge status={j.status} label={statusLabel(j.status)} /> : <EmptyCell />),
     },
     { key: "source", label: "Source", sortKey: "source", width: JOB_COL_W.source, fixed: true, cell: ({ job: j }) => <SourceBadge source={j.source} /> },
     {

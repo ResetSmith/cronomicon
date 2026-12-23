@@ -28,7 +28,7 @@ const WorkflowCanvasLazy = lazy(() =>
 );
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
-import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, RefreshButton, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagEditor, TagFilterSelect, Toast, jobStatusLabel, matchesStatus, matchesTags, statusLabel, statusTone, agencySortKey } from "../components/ui";
+import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, RefreshButton, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagEditor, TagFilterSelect, Toast, statusLabel, matchesStatus, matchesTags, statusTone, agencySortKey } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
@@ -516,8 +516,8 @@ export function Workflows() {
             {/* FX-8 — one flag, one word. `w.disabled` used to render as "disabled"
                 here, "Paused" in the Result column and "Pause"/"Resume" on the button,
                 so an operator scanning for the state the button names never found it.
-                jobStatusLabel is the single source, exactly as Jobs uses it. */}
-            {w.disabled && <span style={badgeStyle(c.textSec)}>{jobStatusLabel("paused")}</span>}
+                statusLabel is the single source, exactly as Jobs uses it. */}
+            {w.disabled && <span style={badgeStyle(c.textSec)}>{statusLabel("paused")}</span>}
           </div>
           {w.description && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 2 }}>{w.description}</div>}
         </>
@@ -593,7 +593,7 @@ export function Workflows() {
       fixed: true,
       cell: ({ wf: w }) => (
         <span style={badgeStyle(w.disabled ? c.textSec : statusTone(w.status).color)}>
-          {w.disabled ? jobStatusLabel("paused") : statusLabel(w.status ?? "") || "—"}
+          {w.disabled ? statusLabel("paused") : statusLabel(w.status ?? "") || "—"}
         </span>
       ),
     },

@@ -29,6 +29,13 @@ const SVC = "svc:";
 const WATCHER = "watcher:";
 
 /**
+ * The one name of the column, field and filter that hold runTrigger's words
+ * (2.7.2 P12-7). It was "User", "Trigger" and "By" on four screens. A person's
+ * own act (the Change Log) keeps "User".
+ */
+export const TRIGGERED_BY = "Triggered By";
+
+/**
  * runTrigger is how ONE run was started, in words: the kind and, where there
  * is one, who or what. "ops@example.com" (a person), "Schedule nightly",
  * "Reaction", "Workflow step of nightly-load", "Token ci", "File arrival",

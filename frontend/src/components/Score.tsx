@@ -1,3 +1,4 @@
+import { TRIGGERED_BY } from "./runVocabulary";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { c } from "../theme";
 import { Btn, CopyText, statusLabel, statusTone } from "./ui";
@@ -667,7 +668,7 @@ function Readout({
                     {agencies && <th scope="col" style={head}>Agency</th>}
                     <th scope="col" style={head}>Status</th>
                     <th scope="col" style={head}>{past ? "Started" : "Fires"}</th>
-                    {past && <th scope="col" style={head}>Trigger</th>}
+                    {past && <th scope="col" style={head}>{TRIGGERED_BY}</th>}
                     {past && <th scope="col" style={head}>Runner</th>}
                     {past && <th scope="col" style={head}>Duration</th>}
                     {past && <th scope="col" style={head}>Trace</th>}
