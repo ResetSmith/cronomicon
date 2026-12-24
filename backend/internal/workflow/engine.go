@@ -151,10 +151,6 @@ type Engine struct {
 	db  *sql.DB
 	log *slog.Logger
 
-	// WB-S2: trace id → walk cancel func, for soft-cancelling an in-flight run.
-	// Guarded by mu; entries are added at Trigger and removed when the walk ends.
-	mu         sync.Mutex
-	cancels    map[string]context.CancelFunc
 	shutdownWG *sync.WaitGroup
 
 	// notifier takes the one alert the engine raises: a workflow that failed
@@ -168,7 +164,7 @@ type Engine struct {
 
 // New creates an Engine.
 func New(database *sql.DB, log *slog.Logger) *Engine {
-	return &Engine{db: database, log: log, cancels: map[string]context.CancelFunc{}, waitGrace: 60 * time.Second}
+	return &Engine{db: database, log: log, waitGrace: 60 * time.Second}
 }
 
 // WithNotifier gives the engine where to raise its alert. Every engine that
@@ -347,13 +343,10 @@ func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, 
 		return nil, fmt.Errorf("look up job defs: %w", err)
 	}
 
-	// Start the walk in a goroutine — the trigger returns immediately. The cancel
-	// func is registered for the run's lifetime and cleaned up when it ends.
+	// Start the walk in a goroutine — the trigger returns immediately.
 	walking = true
 	go func() {
 		defer liveWalks.Delete(wfTraceID)
-		e.registerCancel(wfTraceID, cancel)
-		defer e.unregisterCancel(wfTraceID)
 		defer cancel()
 		e.runWorkflow(bgCtx, wfTraceID, p.WorkflowName, p.WorkflowID, p.Steps, p.Scope, p.TriggeredBy, jobDefs)
 	}()
@@ -407,10 +400,8 @@ func (e *Engine) walkSteps(
 
 	for _, step := range steps {
 		// WB-S2: stop dispatching further steps once the run is cancelled — via the
-		// local walk ctx (fast path for the engine that holds the cancel func) OR the
-		// persisted flag (so cancel also works for runs driven by another engine
-		// instance, e.g. the scheduler's per-trigger engine). The ctx.Err() short-
-		// circuit avoids querying on an already-cancelled context.
+		// walk's ctx OR the persisted flag. The ctx.Err() short-circuit avoids
+		// querying on an already-cancelled context.
 		if ctx.Err() != nil || e.runCancelled(ctx, wfTraceID) {
 			return "danger"
 		}
@@ -1009,21 +1000,8 @@ func effectiveContinueOnError(step Step, jd jobDef) bool {
 
 // ─── Cancellation (WB-S2) ──────────────────────────────────────────────────────
 
-func (e *Engine) registerCancel(traceID string, cancel context.CancelFunc) {
-	e.mu.Lock()
-	e.cancels[traceID] = cancel
-	e.mu.Unlock()
-}
-
-func (e *Engine) unregisterCancel(traceID string) {
-	e.mu.Lock()
-	delete(e.cancels, traceID)
-	e.mu.Unlock()
-}
-
-// runCancelled reports whether a soft-cancel was persisted for this run. Checked
-// between steps so cancellation also halts a walk driven by an engine instance
-// that doesn't hold the cancel func (e.g. the scheduler's per-trigger engine).
+// runCancelled reports whether a soft-cancel was persisted for this run, checked
+// between steps beside the walk's own context.
 func (e *Engine) runCancelled(ctx context.Context, wfTraceID string) bool {
 	var c int
 	_ = e.db.QueryRowContext(ctx, `SELECT cancelled FROM workflow_runs WHERE id = ?`, wfTraceID).Scan(&c)
@@ -1034,6 +1012,9 @@ func (e *Engine) runCancelled(ctx context.Context, wfTraceID string) bool {
 // cancelled, marks not-started (still-queued) child runs skipped so they aren't
 // picked up, and cancels the walk context so in-flight waits return and no further
 // steps dispatch. In-flight child runs are left to finish (soft — no runner kill).
+// The walk is found in liveWalks, whichever engine started it: until 2.7.3 only
+// this engine's own were ended, and a scheduled workflow (walked by its firer's
+// engine) went on to try a failed step again after a person had cancelled it.
 // Idempotent. Returns true when a running run was actually transitioned (so the
 // endpoint can 404/409 a finished or unknown run).
 func (e *Engine) Cancel(ctx context.Context, wfTraceID string) bool {
@@ -1050,6 +1031,10 @@ func (e *Engine) Cancel(ctx context.Context, wfTraceID string) bool {
 	if n == 0 {
 		return false // not running / unknown / already cancelled
 	}
+	// Before the sweep below: a walk still going could queue a step behind it.
+	if walk, live := liveWalks.Load(wfTraceID); live {
+		walk.(context.CancelFunc)() // stop in-flight waits + further dispatch
+	}
 	// Not-started children (dispatched but not yet picked up) become skipped.
 	//
 	// FX-D1 — with a REASON. These rows are indistinguishable in the runs table
@@ -1062,13 +1047,6 @@ func (e *Engine) Cancel(ctx context.Context, wfTraceID string) bool {
 		`UPDATE runs SET status = 'skipped', completed_at = ?,
 		        queued_reason = COALESCE(queued_reason, 'Skipped: the workflow was cancelled before this step started')
 		  WHERE workflow_run_id = ? AND status = 'queued'`, now, wfTraceID)
-
-	e.mu.Lock()
-	cancel := e.cancels[wfTraceID]
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel() // stop in-flight waits + further dispatch
-	}
 	return true
 }
 
@@ -2693,7 +2671,8 @@ func (e *Engine) Start(ctx context.Context) {
 }
 
 // liveWalks holds the workflow runs this process is walking, whichever engine
-// started them, each with its walk's cancel func. The scheduler starts before the API's engine, and promotes the
+// started them, each with its walk's cancel func, which Cancel and the 24-hour
+// reaper end it by. The scheduler starts before the API's engine, and promotes the
 // deferred starts that came due while the server was down at once, so a run that
 // is 'running' at the startup sweep may be this process's own (2.7.2): it was
 // marked failed under its walk.

@@ -5108,7 +5108,9 @@
                     that someone stopped is not tried again, whatever its retries (since 2.7.3; before, the next try
                     started), nor is a sub-workflow in which someone stopped a step or whose run someone cancelled.
                     Past a stop recorded as <em>Success</em> or <em>Warning</em> the workflow goes on, but a
-                    sub-workflow it was in is still not tried again if a later step fails. Where
+                    sub-workflow it was in is still not tried again if a later step fails. To end the whole workflow,
+                    cancel its run: no further step or try starts, and a job already running is left to finish
+                    (before 2.7.3 a scheduled workflow could still try a failed step again). Where
                     another step of a parallel block failed by itself, the page names no one: the workflow would have
                     failed anyway. For a run from before 2.7.3 only the step says who stopped it.</p>
 
