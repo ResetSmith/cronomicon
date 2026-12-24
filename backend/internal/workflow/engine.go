@@ -869,6 +869,7 @@ func (e *Engine) runJob(
 			ReactionDepth:  parentDepth,
 		},
 		TraceID:      traceID,
+		StepNodeID:   step.NodeID,
 		Status:       stepStatus,
 		QueuedReason: stepQueuedReason,
 		NoDefinition: refusal != "",
@@ -880,8 +881,7 @@ func (e *Engine) runJob(
 			// is `skipped`, as a suppressed cron fire's is: the job did not fail.
 			// Not "refused": the next attempt may find the job free.
 			e.log.Info("workflow: step not started, its job is already active", "job", step.Name, "concurrency_key", concKey)
-			step.NodeID = traceID // each attempt's own
-			e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, reasonStepJobActive)
+			e.recordSkippedStep(ctx, wfTraceID, step, traceID, actor, jobDefs, reasonStepJobActive)
 			return "danger", false
 		}
 		e.log.Error("workflow: insert child run", "job", step.Name, "err", err)
@@ -1227,7 +1227,7 @@ func (e *Engine) markSkipped(
 	// FX-D1 — a reason, for the same argument as the cancel path: this row is
 	// surfaced as the job's most recent suppression, and one with no reason
 	// renders as a blank next to a timestamp.
-	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, runreason.UntakenArm)
+	e.recordSkippedStep(ctx, wfTraceID, step, step.NodeID, actor, jobDefs, runreason.UntakenArm)
 }
 
 // noteHalt records on the workflow run why it stopped, when the step that
@@ -1236,8 +1236,16 @@ func (e *Engine) markSkipped(
 // failed has its own log and exit code to say it, and its own alert, and leaves
 // the workflow's reason empty. The step's child is a run, or a workflow run for
 // a sub-workflow step. The first halt is kept.
+//
+// The child itself is recorded whatever the reason (2.7.3, halted_by_run), for
+// the run's page to say when a person stopped it. That is no reason of the
+// workflow's own: StoppedSQL would raise an alert for it.
 func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID string) {
 	ctx = context.WithoutCancel(ctx)
+	if _, err := e.db.ExecContext(ctx, `UPDATE workflow_runs SET halted_by_run = ?
+		WHERE id = ? AND status = 'running' AND cancelled = 0 AND halted_by_run IS NULL`, nullStr(childID), wfTraceID); err != nil {
+		e.log.Error("workflow: record the step the run stopped at", "trace", wfTraceID, "step", stepName, "err", err)
+	}
 	why, err := e.haltReason(ctx, stepName, childID)
 	if err == nil && why == "" {
 		return
@@ -1333,17 +1341,18 @@ func (e *Engine) alertStopped(ctx context.Context, wfTraceID, wfName string) {
 // running when the walk reached it.
 const reasonStepJobActive = "Skipped: a run for this job is already active"
 
-// recordSkippedStep writes the terminal row of a step that did not run.
+// recordSkippedStep writes the terminal row of a step that did not run, as the
+// run traceID ("" mints one: a retried step's attempts each have their own).
 func (e *Engine) recordSkippedStep(
 	ctx context.Context,
 	wfTraceID string,
 	step Step,
+	traceID string,
 	actor string,
 	jobDefs map[string]jobDef,
 	reason string,
 ) {
 	jobName := step.Name
-	traceID := step.NodeID
 	if traceID == "" {
 		traceID = db.NewTraceID()
 	}
@@ -1382,6 +1391,7 @@ func (e *Engine) recordSkippedStep(
 			WorkflowRunID: wfTraceID,
 		},
 		TraceID:      traceID,
+		StepNodeID:   step.NodeID,
 		Status:       "skipped",
 		Terminal:     true,
 		QueuedReason: reason,

@@ -47,6 +47,7 @@ ssh_credential = cred-1
 ssh_user = deploy
 started_at = <NULL>
 status = queued
+step_node_id = <node>
 suppressed_by_calendar = <NULL>
 target_groups = <NULL>
 target_host = db-1.internal

@@ -17,7 +17,7 @@ func TestNoSkippedStepHoldsItsJobsKey(t *testing.T) {
 	ctx := context.Background()
 	defs := map[string]jobDef{StepKey(Step{Name: "load"}): {runType: "bash", concurrencyKey: "shared", uid: "uid-load"}}
 	for _, reason := range []string{runreason.UntakenArm, reasonStepJobActive} {
-		e.recordSkippedStep(ctx, "", Step{Name: "load"}, "t@example.com", defs, reason)
+		e.recordSkippedStep(ctx, "", Step{Name: "load"}, "", "t@example.com", defs, reason)
 	}
 	var rows, keyed int
 	if err := e.db.QueryRow(`SELECT COUNT(*), COUNT(concurrency_key) FROM runs WHERE status = 'skipped'`).Scan(&rows, &keyed); err != nil {

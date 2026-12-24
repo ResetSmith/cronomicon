@@ -9835,6 +9835,10 @@ export interface components {
             readonly triggeredBy?: string | null;
             /** @description Schedule entry that fired this workflow run; null for manual. */
             readonly scheduleName?: string | null;
+            /** @description v2.7.3: on a sub-workflow's run (triggerKind `workflow`), the workflow whose step it was, as it was called then. Absent on any other run, when the parent's run has been cleaned up, and when the parent is another agency's (possible before v2.4.2 only). */
+            readonly parentWorkflowName?: string;
+            /** @description v2.7.3: the parent's workflow run, present with parentWorkflowName. */
+            readonly parentTraceId?: string;
             /** @description Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed. */
             readonly statusReason?: string | null;
             /** @description v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null. */
@@ -9888,6 +9892,22 @@ export interface components {
             readonly ownerAgency?: string;
             /** @description 2.5.2 (OP-2) — the workflow's contact and critical flag, read now by `workflowUid`; absent when the run has no workflow uid. */
             annotation?: components["schemas"]["RunAnnotation"];
+            /** @description v2.7.3: the step at which a person stopped this run, on a failed run with no statusReason. Absent when its step ran and failed by itself, and on runs from before v2.7.3. */
+            readonly stoppedStep?: {
+                /**
+                 * @description A job's run that was stopped, or a sub-workflow's run that was cancelled.
+                 * @enum {string}
+                 */
+                kind: "job" | "workflow";
+                name: string;
+                /** @description Who stopped it; absent for a cancelled sub-workflow. */
+                by?: string;
+                /** @description False when it was stopped while it still waited. */
+                started: boolean;
+                /** @description The sub-workflow the step was in; absent for a step of this workflow's own. */
+                inWorkflow?: string;
+            };
+            /** @description One entry per job run, oldest first; a retried step has one per attempt. A sub-workflow step has none (see graph). */
             steps?: components["schemas"]["WorkflowRunStep"][];
             /**
              * @description The executed step graph (WB-D1 per-run snapshot) with each node's
@@ -9902,7 +9922,7 @@ export interface components {
             type?: "job" | "parallel" | "branch" | "sequence" | "workflow";
             name?: string;
             label?: string;
-            /** @description Child-run trace id for a job node (drill-in to its log). */
+            /** @description The trace id of the step's run (a sub-workflow step's: its workflow run). Of a retried step, the last attempt's (v2.7.3; the first's before). */
             id?: string;
             status?: components["schemas"]["RunStatus"];
             durationMs?: number | null;
@@ -9941,6 +9961,12 @@ export interface components {
             /** @description Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain. */
             detail?: string | null;
             readonly logFilePath?: string | null;
+            /** @description v2.7.3: which attempt of its step this run was, from 1. Present only where the step has more than one. */
+            attempt?: number;
+            /** @description v2.7.3: how many attempts the step has made so far; present with attempt. */
+            attempts?: number;
+            /** @description v2.7.3: who stopped this run; absent when no one did. */
+            stoppedBy?: string;
             contextSnapshot?: {
                 [key: string]: string;
             } | null;

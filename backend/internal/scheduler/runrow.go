@@ -92,6 +92,10 @@ type RunRow struct {
 	// it. Written with NoDefinition and a JobName no job can hold
 	// (SetupJobName); every reader tells one by this, never by a name.
 	SetupAction string
+	// StepNodeID is the id of the workflow step the run was for, in the workflow
+	// run's steps_snapshot (2.7.3). Every attempt of a step carries the same
+	// one; the first attempt's TraceID is that id too. "" for any other run.
+	StepNodeID string
 	// BecomeSecret is the become password a setup run names (question 258),
 	// frozen on the run since it has no job. A setup run that names one
 	// requires the 'become-file' token, as a job's Ansible run does (RA-20a).
@@ -227,7 +231,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			 checkout_repo, checkout_sha, checkout_entry, requires_json,
 			 reaction_depth, reacted_to_run_id, priority, scheduled_for,
 			 job_uid, script_uid, setup_action, become_secret, freeze_override,
-			 target_groups)
+			 target_groups, step_node_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?,
@@ -355,7 +359,8 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			-- way). Only for a run that names no targeting of its own
 			-- (takesJobGroups); NULL for a job with none, so such a run's row is
 			-- what it was.
-			CASE WHEN ? = 1 THEN (SELECT NULLIF(target_groups, '[]') FROM jobs WHERE uid = ?) END)
+			CASE WHEN ? = 1 THEN (SELECT NULLIF(target_groups, '[]') FROM jobs WHERE uid = ?) END,
+			NULLIF(?, ''))
 	`,
 		traceID, r.kindOrDefault(), r.JobName, src, r.RunType, nullStr(r.Scope), nullStr(r.TargetHost),
 		r.statusOrDefault(), nullStr(r.QueuedReason), r.TriggeredBy, r.TriggerKind,
@@ -366,7 +371,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 		snap, uid, snap, uid, snap, uid, r.setupRequires(), snap, uid,
 		r.ReactionDepth, nullStr(r.ReactedToRunID), r.Priority, nullStr(r.ScheduledFor),
 		uid, uid, r.SetupAction, r.BecomeSecret, r.freezeOverrideOrNone(),
-		r.takesJobGroups(), uid)
+		r.takesJobGroups(), uid, r.StepNodeID)
 	if err != nil {
 		return "", fmt.Errorf("insert run: %w", err)
 	}
