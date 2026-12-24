@@ -36,16 +36,15 @@ func TestAStepAPersonStoppedIsNotTriedAgain(t *testing.T) {
 		runs, children int    // of the job "stopped", of the sub-workflow
 		want           string
 	}{
-		"a step":                           {step: step, as: "killed", runs: 1, want: "failure"},
-		"recorded as a failure":            {step: step, as: "failure", runs: 1, want: "failure"},
-		"on its second attempt":            {step: step, as: "killed", failsFirst: true, runs: 2, want: "failure"},
-		"gone past":                        {step: past, as: "killed", runs: 1, want: "success"},
-		"in a sub-workflow":                {step: sub, child: job, as: "killed", runs: 1, children: 1, want: "failure"},
-		"in a sub-workflow's own":          {step: sub, child: `{"type":"workflow","name":"inner","workflow":"inner"}`, as: "killed", runs: 1, children: 1, want: "failure"},
-		"beside one that failed by itself": {step: sub, child: both, as: "killed", runs: 1, children: 1, want: "failure"},
-		"a sub-workflow cancelled":         {step: sub, child: job, as: "cancel", runs: 1, children: 1, want: "failure"},
-		// Let past on purpose: what failed after it is tried again, whole.
-		"recorded as a success, then a failure": {step: sub, child: job + `,{"type":"job","name":"breaks"}`, as: "success", runs: 2, children: 2, want: "failure"},
+		"a step":                                {step: step, as: "killed", runs: 1, want: "failure"},
+		"recorded as a failure":                 {step: step, as: "failure", runs: 1, want: "failure"},
+		"on its second attempt":                 {step: step, as: "killed", failsFirst: true, runs: 2, want: "failure"},
+		"gone past":                             {step: past, as: "killed", runs: 1, want: "success"},
+		"in a sub-workflow":                     {step: sub, child: job, as: "killed", runs: 1, children: 1, want: "failure"},
+		"in a sub-workflow's own":               {step: sub, child: `{"type":"workflow","name":"inner","workflow":"inner"}`, as: "killed", runs: 1, children: 1, want: "failure"},
+		"beside one that failed by itself":      {step: sub, child: both, as: "killed", runs: 1, children: 1, want: "failure"},
+		"a sub-workflow cancelled":              {step: sub, child: job, as: "cancel", runs: 1, children: 1, want: "failure"},
+		"recorded as a success, then a failure": {step: sub, child: job + `,{"type":"job","name":"breaks"}`, as: "success", runs: 1, children: 1, want: "failure"},
 	} {
 		file := filepath.Join(t.TempDir(), "copy.db")
 		if _, err := made.Exec(`VACUUM INTO ?`, file); err != nil {

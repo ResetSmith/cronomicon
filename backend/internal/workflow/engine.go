@@ -1300,10 +1300,14 @@ func (e *Engine) noteHaltedBy(ctx context.Context, wfTraceID, childID string) er
 // stoppedByAPerson is whether a person stopped this run or, of a sub-workflow's
 // run, cancelled it or stopped any run inside it: trying it again would start
 // what they stopped. It asks more than endedByAPerson, which is whether the
-// stop is what the failure came from. A stop recorded as a success or a warning
-// lets the walk go on, and forbids nothing. What cannot be read is not tried
-// again, as in asLeft.
+// stop is what the failure came from. What it was recorded as makes no
+// difference: past a stop recorded as a success the walk goes on, and a later
+// failure would still start the stopped job again. What cannot be read is not
+// tried again, as in asLeft, and a walk that was ended tries nothing again.
 func (e *Engine) stoppedByAPerson(ctx context.Context, id string) bool {
+	if ctx.Err() != nil {
+		return true
+	}
 	var stopped bool
 	if err := e.db.QueryRowContext(ctx, stoppedByAPersonSQL, id).Scan(&stopped); err != nil {
 		e.log.Error("workflow: read whether a step was stopped", "trace", id, "err", err)
@@ -1322,7 +1326,7 @@ const stoppedByAPersonSQL = `
 	SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND COALESCE(killed_by, '') <> '')
 	    OR EXISTS (SELECT 1 FROM w CROSS JOIN workflow_runs c ON c.id = w.id WHERE c.cancelled = 1)
 	    OR EXISTS (SELECT 1 FROM w CROSS JOIN runs r ON r.workflow_run_id = w.id
-	                WHERE COALESCE(r.killed_by, '') <> '' AND r.status NOT IN ('success', 'warning'))`
+	                WHERE COALESCE(r.killed_by, '') <> '')`
 
 // endedByAPerson is whether a step's run failed because someone stopped it, or
 // a sub-workflow's run because someone cancelled it or stopped the step it
