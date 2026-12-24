@@ -5105,8 +5105,9 @@
                 <p><strong>A workflow that failed because someone stopped a step</strong> says so (since 2.7.3):
                     <em>Why it failed: load was stopped by ops@example.com before it started</em>, and the step is
                     marked <em>Stopped</em>. No alert is sent for it, since a person did it on purpose. A step with
-                    retries is tried again after a stop, so to end the whole workflow, cancel its run. Runs
-                    from before 2.7.3 do not say it.</p>
+                    retries is tried again after a stop, so to end the whole workflow, cancel its run. Where
+                    another step of a parallel block failed by itself, the page names no one: the workflow would have
+                    failed anyway. For a run from before 2.7.3 only the step says who stopped it.</p>
 
                 <h3>8.3 The per-instance Pause toggle</h3>
                 <div class="callout note">

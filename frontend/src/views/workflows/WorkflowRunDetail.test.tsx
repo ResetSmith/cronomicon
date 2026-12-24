@@ -107,6 +107,19 @@ describe("WorkflowRunDetail", () => {
     expect(link.parentElement!.textContent).toContain("Workflow step of nightly-load");
   });
 
+  it("counts a sub-workflow that was reached as a step, wherever it is", async () => {
+    show({
+      status: "danger",
+      steps: [step({ status: "success" })],
+      graph: [
+        { type: "job", name: "importer", status: "success" },
+        { type: "branch", pass: [{ type: "sequence", steps: [{ type: "workflow", workflow: "load", status: "danger" }] }], fail: [] },
+        { type: "workflow", workflow: "never" },
+      ],
+    });
+    expect((await screen.findByText("Steps")).parentElement!.textContent).toBe("Steps21 failed");
+  });
+
   // A workflow of sub-workflows only has no job run: its graph was not drawn.
   it("draws the graph of a workflow that runs sub-workflows only", async () => {
     show({ status: "success", steps: [], graph: [{ type: "workflow", name: "s", workflow: "load", status: "success" }] });

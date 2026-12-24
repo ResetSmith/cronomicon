@@ -150,6 +150,32 @@ func TestAFailedWorkflowSaysWhichStepAPersonStopped(t *testing.T) {
 		t.Errorf("one who reads every agency: %+v", all.StoppedStep)
 	}
 
+	// A step in a sub-workflow that has another on a scope this reader does not
+	// read: the sub-workflow's own page is not theirs, so nothing of it is said.
+	exec(`UPDATE workflow_runs SET parent_workflow_run_id = 'w-parent', parent_node_id = 'n-sub' WHERE id = 'w-ran'`)
+	exec(`UPDATE workflow_runs SET steps_snapshot = '[{"type":"workflow","name":"s","workflow":"wf-w-ran","id":"n-sub"}]' WHERE id = 'w-parent'`)
+	box := func(group string) string {
+		var r run273
+		get273(t, h, "/api/v1/workflow-runs/w-parent", group, &r)
+		return fmt.Sprintf("%s %s named:%v", r.Graph[0].ID, r.Graph[0].Status, r.StoppedStep != nil)
+	}
+	if s := box(gFinAdmin); s != "w-ran danger named:true" {
+		t.Errorf("the box = %s", s)
+	}
+	exec(`UPDATE runs SET workflow_run_id = 'w-ran' WHERE id = 'theirs'`)
+	if s := box(gFinAdmin); s != "n-sub danger named:false" {
+		t.Errorf("the box of a run this reader may not open = %s", s)
+	}
+	if s := box(gAllViewer); s != "w-ran danger named:true" {
+		t.Errorf("the box to one who reads every agency = %s", s)
+	}
+	exec(`UPDATE workflow_runs SET agency_id = 'ag:TAX' WHERE id = 'w-ran'`) // before 2.4.2 only
+	if s := box(gFinAdmin); s != "n-sub  named:false" {
+		t.Errorf("the box of another agency's run = %s", s)
+	}
+	exec(`UPDATE workflow_runs SET agency_id = 'ag:FIN' WHERE id = 'w-ran'`)
+	exec(`UPDATE runs SET workflow_run_id = NULL WHERE id = 'theirs'`)
+
 	exec(`UPDATE runs SET workflow_run_id = 'w-ran' WHERE id IN ('ran', 'itself')`)
 	var r run273
 	get273(t, h, "/api/v1/workflow-runs/w-ran", gFinAdmin, &r)

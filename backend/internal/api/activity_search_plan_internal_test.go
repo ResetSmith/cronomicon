@@ -69,7 +69,7 @@ func TestSubWorkflowReadsSeekTheParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for q, want := range map[string]string{
-		subWorkflowRunsSQL: "SEARCH workflow_runs USING INDEX idx_workflow_runs_parent",
+		subWorkflowRunsSQL: "SEARCH c USING INDEX idx_workflow_runs_parent",
 		`SELECT ` + agencyid.ParentWorkflowNameSQL("workflow_runs") + ` FROM workflow_runs WHERE id = ?`: "SEARCH pw USING",
 	} {
 		rows, err := pool.Query("EXPLAIN QUERY PLAN "+q, "x")

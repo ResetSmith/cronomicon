@@ -107,6 +107,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   const running = data?.status === "running" || data?.status === "queued";
   // WB-O3: a still-starting run reads differently from one that recorded none.
   const noSteps = steps.length === 0 && graph.length === 0 && <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>;
+  const outcomes = stepOutcomes(steps, graph);
   // With no job run too: a workflow may run sub-workflows only.
   const stepGraph = graph.length > 0 && (
     <Section title="Step graph" collapseId="workflowrun.graph">
@@ -193,8 +194,8 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
         {data?.annotation && (
           <StripFact label="Contact" value={<RunContact contact={data.annotation.contact} critical={data.annotation.critical} agencyContact={data.annotation.agencyContact} />} />
         )}
-        <StripFact label="Steps" value={lastAttempts(steps).length}>
-          {stepsWords(steps)}
+        <StripFact label="Steps" value={outcomes.length}>
+          {stepsWords(outcomes)}
         </StripFact>
         {reason && <StripRow>{reason}</StripRow>}
       </StatusStrip>
@@ -210,16 +211,19 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   );
 }
 
-/** Each step once, as its last attempt left it: one that failed and then succeeded has succeeded. */
-function lastAttempts(steps: WfRunStep[]): WfRunStep[] {
-  return steps.filter((s) => s.stepType !== "system" && (s.attempts == null || s.attempt === s.attempts));
+/** How each step that was reached went, once and as its last attempt left it:
+    one that failed and then succeeded has succeeded. A sub-workflow is a step
+    with no job run of its own, so only the graph has it. */
+function stepOutcomes(steps: WfRunStep[], graph: WfStep[]): (string | null | undefined)[] {
+  const subs = (nodes: WfStep[]): WfStep[] =>
+    nodes.flatMap((n) => [...(n.type === "workflow" && n.status ? [n] : []), ...[n.jobs, n.steps, n.pass, n.fail].flatMap((inner) => subs(inner ?? []))]);
+  return [...steps.filter((s) => s.stepType !== "system" && (s.attempts == null || s.attempt === s.attempts)), ...subs(graph)].map((s) => s.status);
 }
 
-/** How the steps went, only what is out of the ordinary: "1 failed, 2 skipped". */
-function stepsWords(steps: WfRunStep[]): string {
-  const jobs = lastAttempts(steps);
-  const failed = jobs.filter((s) => isFailed(s.status)).length;
-  const skipped = jobs.filter((s) => s.status === "skipped").length;
+/** What of it is out of the ordinary: "1 failed, 2 skipped". */
+function stepsWords(outcomes: (string | null | undefined)[]): string {
+  const failed = outcomes.filter((s) => isFailed(s)).length;
+  const skipped = outcomes.filter((s) => s === "skipped").length;
   return [failed && `${failed} failed`, skipped && `${skipped} skipped`].filter(Boolean).join(", ");
 }
 

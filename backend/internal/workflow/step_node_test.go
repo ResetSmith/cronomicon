@@ -98,13 +98,16 @@ func TestTheWalkRecordsTheRunItStoppedAt(t *testing.T) {
 	job := func(n string) workflow.Step { return workflow.Step{Type: "job", Name: n} }
 	for name, c := range map[string]struct {
 		steps []workflow.Step
-		fails string // a job that fails by itself
 		want  string // the job whose run is recorded
 	}{
-		"a step":                         {[]workflow.Step{job("stopped"), job("next")}, "", "stopped"},
-		"a parallel arm":                 {[]workflow.Step{{Type: "parallel", Jobs: []workflow.Step{job("next"), job("stopped")}}}, "", "stopped"},
-		"one gone past, then a failure":  {[]workflow.Step{{Type: "job", Name: "stopped", ContinueOnError: new(true)}, job("breaks")}, "breaks", "breaks"},
-		"one gone past, then no failure": {[]workflow.Step{{Type: "job", Name: "stopped", ContinueOnError: new(true)}, job("next")}, "", ""},
+		"a step":         {[]workflow.Step{job("stopped"), job("next")}, "stopped"},
+		"a parallel arm": {[]workflow.Step{{Type: "parallel", Jobs: []workflow.Step{job("next"), job("stopped")}}}, "stopped"},
+		// The workflow would have failed without the person, whichever ended first.
+		"a parallel arm beside one that fails": {[]workflow.Step{{Type: "parallel", Jobs: []workflow.Step{job("stopped"), job("breaks")}}}, "breaks"},
+		"the same in chains": {[]workflow.Step{{Type: "parallel", Jobs: []workflow.Step{
+			{Type: "sequence", Steps: []workflow.Step{job("next"), job("breaks")}}, {Type: "sequence", Steps: []workflow.Step{job("stopped")}}}}}, "breaks"},
+		"one gone past, then a failure":  {[]workflow.Step{{Type: "job", Name: "stopped", ContinueOnError: new(true)}, job("breaks")}, "breaks"},
+		"one gone past, then no failure": {[]workflow.Step{{Type: "job", Name: "stopped", ContinueOnError: new(true)}, job("next")}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -131,5 +134,49 @@ func TestTheWalkRecordsTheRunItStoppedAt(t *testing.T) {
 				t.Errorf("stopped at %q, reason %q, its own failure %v; want %q and neither", at, why, own, c.want)
 			}
 		})
+	}
+}
+
+// A sub-workflow's run is recorded as the step its parent stopped at, and says
+// itself which of its own steps it stopped at, or that it was cancelled.
+func TestTheWalkRecordsTheSubWorkflowItStoppedAt(t *testing.T) {
+	t.Parallel()
+	for _, cancel := range []bool{false, true} {
+		pool := openPool(t)
+		seedJob(t, pool, "stopped")
+		seedWorkflow(t, pool, "child", `[{"type":"job","name":"stopped"}]`)
+		eng := workflow.New(pool, discardLog())
+		res, err := eng.Trigger(context.Background(), workflow.TriggerParams{WorkflowName: "nightly", WorkflowID: 1, TriggeredBy: "t@example.com",
+			Steps: []workflow.Step{{Type: "workflow", Name: "sub", Workflow: "child"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var child string
+		for end := time.Now().Add(5 * time.Second); child == ""; time.Sleep(20 * time.Millisecond) {
+			_ = pool.QueryRow(`SELECT workflow_run_id FROM runs WHERE job_name = 'stopped' AND status = 'queued'`).Scan(&child)
+			if time.Now().After(end) {
+				t.Fatal("the sub-workflow's step never waited")
+			}
+		}
+		if cancel {
+			eng.Cancel(context.Background(), child)
+		} else {
+			defer stopRun(pool, child, "stopped", "killed")()
+		}
+		waitWorkflowTerminal(t, pool, res.TraceID)
+		var at, nodeKnown, childAt string
+		var own bool
+		if err := pool.QueryRow(`SELECT COALESCE(p.halted_by_run, ''), CASE WHEN instr(p.steps_snapshot, c.parent_node_id) > 0 THEN 'known' ELSE '' END,
+			       COALESCE((SELECT job_name FROM runs WHERE id = c.halted_by_run), ''), p.queued_reason IS NOT NULL
+			  FROM workflow_runs p JOIN workflow_runs c ON c.parent_workflow_run_id = p.id WHERE p.id = ?`, res.TraceID).Scan(&at, &nodeKnown, &childAt, &own); err != nil {
+			t.Fatal(err)
+		}
+		want := "stopped"
+		if cancel {
+			want = ""
+		}
+		if at != child || nodeKnown != "known" || childAt != want || own {
+			t.Errorf("cancelled %v: parent at %q (child %s, its step %q), child at %q, a reason of its own %v", cancel, at, child, nodeKnown, childAt, own)
+		}
 	}
 }

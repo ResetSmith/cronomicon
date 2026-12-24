@@ -9892,7 +9892,7 @@ export interface components {
             readonly ownerAgency?: string;
             /** @description 2.5.2 (OP-2) — the workflow's contact and critical flag, read now by `workflowUid`; absent when the run has no workflow uid. */
             annotation?: components["schemas"]["RunAnnotation"];
-            /** @description v2.7.3: the step at which a person stopped this run, on a failed run with no statusReason. Absent when its step ran and failed by itself, and on runs from before v2.7.3. */
+            /** @description v2.7.3: the step at which a person stopped this run, on a failed run with no statusReason. Absent when a step ran and failed by itself (another arm of a parallel block included), when the caller may not read the step's run, once that run has been cleaned up, and on runs from before v2.7.3. */
             readonly stoppedStep?: {
                 /**
                  * @description A job's run that was stopped, or a sub-workflow's run that was cancelled.
@@ -9922,7 +9922,7 @@ export interface components {
             type?: "job" | "parallel" | "branch" | "sequence" | "workflow";
             name?: string;
             label?: string;
-            /** @description The trace id of the step's run (a sub-workflow step's: its workflow run). Of a retried step, the last attempt's (v2.7.3; the first's before). */
+            /** @description The trace id of the step's run (a sub-workflow step's: its workflow run). Of a retried step, the last attempt's (v2.7.3; the first's before). The step's own id when it has no run yet, or for a sub-workflow run the caller may not read. */
             id?: string;
             status?: components["schemas"]["RunStatus"];
             durationMs?: number | null;

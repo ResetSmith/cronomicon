@@ -1237,13 +1237,10 @@ func (e *Engine) markSkipped(
 // the workflow's reason empty. The step's child is a run, or a workflow run for
 // a sub-workflow step. The first halt is kept.
 //
-// The child itself is recorded whatever the reason (2.7.3, halted_by_run), for
-// the run's page to say when a person stopped it. That is no reason of the
-// workflow's own: StoppedSQL would raise an alert for it.
+// The child itself is recorded whatever the reason (2.7.3, noteHaltedBy).
 func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID string) {
 	ctx = context.WithoutCancel(ctx)
-	if _, err := e.db.ExecContext(ctx, `UPDATE workflow_runs SET halted_by_run = ?
-		WHERE id = ? AND status = 'running' AND cancelled = 0 AND halted_by_run IS NULL`, nullStr(childID), wfTraceID); err != nil {
+	if err := e.noteHaltedBy(ctx, wfTraceID, childID); err != nil {
 		e.log.Error("workflow: record the step the run stopped at", "trace", wfTraceID, "step", stepName, "err", err)
 	}
 	why, err := e.haltReason(ctx, stepName, childID)
@@ -1257,6 +1254,68 @@ func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID stri
 	if err != nil {
 		e.log.Error("workflow: record why the run stopped", "trace", wfTraceID, "step", stepName, "err", err)
 	}
+}
+
+// noteHaltedBy records the run the walk stopped at, for the workflow run's page
+// to say when a person stopped it (2.7.3). That is no reason of the workflow's
+// own: StoppedSQL would raise an alert for it. The first halt is kept, except
+// that a step that failed by itself takes the place of one a person stopped:
+// where a parallel block had both, the workflow would have failed without the
+// person, whichever ended first. Arms note their halts at once, so a write that
+// finds another halt than it judged judges again.
+func (e *Engine) noteHaltedBy(ctx context.Context, wfTraceID, childID string) error {
+	if childID == "" {
+		return nil
+	}
+	for {
+		var prev string
+		err := e.db.QueryRowContext(ctx, `SELECT COALESCE(halted_by_run, '') FROM workflow_runs
+			WHERE id = ? AND status = 'running' AND cancelled = 0`, wfTraceID).Scan(&prev)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // cancelled, or ended by the restart sweep or the 24-hour reaper
+		}
+		if err != nil {
+			return err
+		}
+		if prev != "" {
+			for id, want := range map[string]bool{prev: true, childID: false} {
+				if by, err := e.endedByAPerson(ctx, id); err != nil || by != want {
+					return err
+				}
+			}
+		}
+		res, err := e.db.ExecContext(ctx, `UPDATE workflow_runs SET halted_by_run = ?
+			WHERE id = ? AND status = 'running' AND cancelled = 0 AND COALESCE(halted_by_run, '') = ?`, childID, wfTraceID, prev)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+	}
+}
+
+// endedByAPerson is whether a step's run failed because someone stopped it, or
+// a sub-workflow's run because someone cancelled it or stopped the step it
+// halted at.
+func (e *Engine) endedByAPerson(ctx context.Context, id string) (bool, error) {
+	for range MaxWorkflowDepth + 1 {
+		var by bool
+		var next string
+		err := e.db.QueryRowContext(ctx, `
+			SELECT COALESCE(killed_by, '') <> '', '' FROM runs WHERE id = ?1
+			UNION ALL
+			SELECT cancelled = 1, CASE WHEN COALESCE(queued_reason, '') = '' THEN COALESCE(halted_by_run, '') ELSE '' END
+			  FROM workflow_runs WHERE id = ?1`, id).Scan(&by, &next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil || by || next == "" {
+			return by, err
+		}
+		id = next
+	}
+	return false, nil
 }
 
 const (

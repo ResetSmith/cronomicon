@@ -267,6 +267,7 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 	}
 
 	// ── Workflows ──────────────────────────────────────────────────────────────
+	const nightlySteps = `[{"type":"parallel","jobs":[{"type":"job","name":"nightly-db-backup","label":"Backup"},{"type":"job","name":"log-rotate-web","label":"Rotate"}]},{"type":"job","name":"cert-renewal","label":"Certs"}]`
 	const weekendSteps = `[{"type":"workflow","name":"nightly-maintenance","workflow":"nightly-maintenance","label":"Maintain"},{"type":"job","name":"disk-usage-audit","label":"Verify","retries":1}]`
 	workflows := []struct {
 		name, desc, steps, schedule string
@@ -277,7 +278,7 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 		{"patch-and-report", "Patch the fleet then check the Windows hosts (one agency's jobs, §0a)",
 			`[{"type":"job","name":"ansible-patch-tuesday","label":"Patch"},{"type":"job","name":"win-update-check","label":"Windows"}]`, "0 3 * * 2", 1},
 		{"nightly-maintenance", "Backups, log rotation and cert checks",
-			`[{"type":"parallel","jobs":[{"type":"job","name":"nightly-db-backup","label":"Backup"},{"type":"job","name":"log-rotate-web","label":"Rotate"}]},{"type":"job","name":"cert-renewal","label":"Certs"}]`, "0 0 * * *", 1},
+			nightlySteps, "0 0 * * *", 1},
 		{"weekend-maintenance", "The nightly maintenance, then a disk check", weekendSteps, "", 1},
 	}
 	for _, wf := range workflows {
@@ -436,17 +437,25 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 	// its run's page draws the graph from the snapshot, the sub-workflow's run
 	// names it, and the retried step has two attempts.
 	{
-		parent, child, first, second := db.NewTraceID(), db.NewTraceID(), db.NewTraceID(), db.NewTraceID()
+		parent, child, node, first, second := db.NewTraceID(), db.NewTraceID(), db.NewTraceID(), db.NewTraceID(), db.NewTraceID()
 		start := now.Add(-30 * hour)
 		at := func(m int) string { return iso(start.Add(time.Duration(m) * minute)) }
-		snapshot := strings.Replace(strings.Replace(weekendSteps, `"label":"Maintain"`, `"label":"Maintain","id":"`+child+`"`, 1),
-			`"label":"Verify"`, `"label":"Verify","id":"`+first+`"`, 1)
+		withID := func(steps, label, id string) string { // as the engine stamps a snapshot
+			return strings.Replace(steps, `"label":"`+label+`"`, `"label":"`+label+`","id":"`+id+`"`, 1)
+		}
+		snapshot := withID(withID(weekendSteps, "Maintain", node), "Verify", first)
+		childJobs := []struct{ job, label, id string }{
+			{"nightly-db-backup", "Backup", db.NewTraceID()}, {"log-rotate-web", "Rotate", db.NewTraceID()}, {"cert-renewal", "Certs", db.NewTraceID()}}
+		childSnapshot := nightlySteps
+		for _, j := range childJobs {
+			childSnapshot = withID(childSnapshot, j.label, j.id)
+		}
 		wfRun := func(id, name, kind, snap, parentID string, from, to int) {
 			exec(`INSERT INTO workflow_runs (id, workflow_name, status, triggered_by, trigger_kind, scope, started_at, completed_at, duration_ms, created_at,
 			                                 steps_snapshot, parent_workflow_run_id, parent_node_id, workflow_id, workflow_uid)
 			      SELECT ?, w.name, 'success', 'alice@corp.example', ?, 'Production', ?, ?, ?, ?, ?, ?, ?, w.rowid, w.uid
 			        FROM workflows w WHERE w.name = ? AND w.source = 'git'`,
-				id, kind, at(from), at(to), (to-from)*60000, at(from), nullStr(snap), nullStr(parentID), nullStr(map[bool]string{true: child}[parentID != ""]), name)
+				id, kind, at(from), at(to), (to-from)*60000, at(from), nullStr(snap), nullStr(parentID), nullStr(map[bool]string{true: node}[parentID != ""]), name)
 		}
 		stepRun := func(id, job, wfTrace, node, status string, from, to int) {
 			exec(`INSERT INTO runs (id, job_name, run_type, scope, status, triggered_by, trigger_kind, workflow_run_id, step_node_id, started_at, completed_at, duration_ms, exit_code, created_at, job_uid, executor)
@@ -455,10 +464,9 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 				id, job, status, wfTrace, node, at(from), at(to), (to-from)*60000, exitFor(status), at(from), job)
 		}
 		wfRun(parent, "weekend-maintenance", "manual", snapshot, "", 0, 16)
-		wfRun(child, "nightly-maintenance", "workflow", "", parent, 0, 9)
-		for i, job := range []string{"nightly-db-backup", "log-rotate-web", "cert-renewal"} {
-			id := db.NewTraceID()
-			stepRun(id, job, child, id, "success", 3*i, 3*i+3)
+		wfRun(child, "nightly-maintenance", "workflow", childSnapshot, parent, 0, 9)
+		for i, j := range childJobs {
+			stepRun(j.id, j.job, child, j.id, "success", 3*i, 3*i+3)
 		}
 		stepRun(first, "disk-usage-audit", parent, first, "failure", 10, 12)
 		stepRun(second, "disk-usage-audit", parent, first, "success", 13, 16)

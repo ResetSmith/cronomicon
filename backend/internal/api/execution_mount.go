@@ -3873,32 +3873,63 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 // the run). It answers the refusal itself and returns false. Shared by the
 // run's GET and its notes (2.5.2 OP-13), so the two cannot disagree.
 func (s *Server) workflowRunReadable(w http.ResponseWriter, r *http.Request, wrAgency string, stepsSnapshot sql.NullString, children []wfChildRun) bool {
-	id, hasID := auth.IdentityFrom(r.Context())
-	if !hasID || id.Unrestricted() {
-		return true
-	}
-	if !id.ReadsAgency(wrAgency) {
-		s.notReadable(w, r, "", "workflow run")
-		return false
-	}
-	for _, cr := range children {
-		if !auth.ScopeReadableIn(id, cr.scopeOwner, cr.scope) {
-			s.notReadable(w, r, cr.scope, "workflow run")
-			return false
-		}
-	}
-	stepScopes, err := s.workflowRunStepScopes(r.Context(), stepsSnapshot, wrAgency)
+	reads, scope, err := s.readsWorkflowRun(r, wrAgency, stepsSnapshot, children)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}
-	for _, st := range stepScopes {
-		if !auth.ScopeReadableIn(id, st.owner, st.scope) {
-			s.notReadable(w, r, st.scope, "workflow run")
-			return false
+	if !reads {
+		s.notReadable(w, r, scope, "workflow run")
+	}
+	return reads
+}
+
+// readsWorkflowRun is workflowRunReadable's question without its answer: may
+// the caller read the run, and if not, the scope that says so.
+func (s *Server) readsWorkflowRun(r *http.Request, wrAgency string, stepsSnapshot sql.NullString, children []wfChildRun) (bool, string, error) {
+	id, hasID := auth.IdentityFrom(r.Context())
+	if !hasID || id.Unrestricted() {
+		return true, "", nil
+	}
+	if !id.ReadsAgency(wrAgency) {
+		return false, "", nil
+	}
+	for _, cr := range children {
+		if !auth.ScopeReadableIn(id, cr.scopeOwner, cr.scope) {
+			return false, cr.scope, nil
 		}
 	}
-	return true
+	stepScopes, err := s.workflowRunStepScopes(r.Context(), stepsSnapshot, wrAgency)
+	if err != nil {
+		return false, "", err
+	}
+	for _, st := range stepScopes {
+		if !auth.ScopeReadableIn(id, st.owner, st.scope) {
+			return false, st.scope, nil
+		}
+	}
+	return true, "", nil
+}
+
+// readsSubWorkflowRun is the same question of a run by its id. A run's own read
+// check does not go down into its sub-workflows, so what is said of one on its
+// parent's page asks this (2.7.3).
+func (s *Server) readsSubWorkflowRun(r *http.Request, traceID string) (bool, error) {
+	if id, ok := auth.IdentityFrom(r.Context()); !ok || id.Unrestricted() {
+		return true, nil
+	}
+	var agency string
+	var snapshot sql.NullString
+	if err := s.db.QueryRowContext(r.Context(), `SELECT `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, steps_snapshot
+		FROM workflow_runs WHERE id = ?`, traceID).Scan(&agency, &snapshot); err != nil {
+		return false, err
+	}
+	children, err := s.loadWorkflowChildRuns(r, traceID)
+	if err != nil {
+		return false, err
+	}
+	reads, _, err := s.readsWorkflowRun(r, agency, snapshot, children)
+	return reads, err
 }
 
 // requireReadableWorkflowRun finds one workflow run and applies its read check:
@@ -3968,7 +3999,7 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	// 2.7.3: by the step each run was for, so that a step's LAST attempt is what
 	// the graph shows (the children come in the order they were made). A retry
 	// has an id of its own, and the graph showed the first attempt for good.
-	stats, err := s.subWorkflowStats(r.Context(), traceID)
+	stats, err := s.subWorkflowStats(r, traceID)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -4007,7 +4038,7 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	}
 	nameParentWorkflow(resp, parentTraceID.String, parentName.String)
 	if status == "failure" && cancelled == 0 && statusReason.String == "" && haltedBy.String != "" {
-		stopped, err := s.stoppedStep(r.Context(), haltedBy.String)
+		stopped, err := s.stoppedStep(r, haltedBy.String)
 		if err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
@@ -4031,14 +4062,38 @@ func nameParentWorkflow(out map[string]any, parentTraceID, parentName string) {
 	out["parentWorkflowName"], out["parentTraceId"] = parentName, parentTraceID
 }
 
-// subWorkflowRunsSQL reads the sub-workflow runs of one run, a step's attempts in order.
-const subWorkflowRunsSQL = `
-		SELECT id, parent_node_id, status, cancelled, duration_ms FROM workflow_runs
-		 WHERE parent_workflow_run_id = ? AND parent_node_id IS NOT NULL ORDER BY created_at, rowid`
+// subWorkflowRunsSQL reads the sub-workflow runs of one run, a step's attempts
+// in order; its own agency's only, as agencyid.ParentWorkflowNameSQL (another
+// agency's was possible before 2.4.2).
+var subWorkflowRunsSQL = `
+		SELECT c.id, c.parent_node_id, c.status, c.cancelled, c.duration_ms FROM workflow_runs c
+		 WHERE c.parent_workflow_run_id = ?1 AND c.parent_node_id IS NOT NULL
+		   AND ` + agencyid.Owner("c.agency_id") + ` = (SELECT ` + agencyid.Owner("p.agency_id") + ` FROM workflow_runs p WHERE p.id = ?1)
+		 ORDER BY c.created_at, c.rowid`
 
 // subWorkflowStats is how each sub-workflow step of a run went, by the step's
 // node id: its last attempt's run (2.7.3; a sub-workflow's box had no status).
-func (s *Server) subWorkflowStats(ctx context.Context, traceID string) (map[string]nodeStat, error) {
+// How the step went is this run's to say; the run itself is named only to one
+// who may read it.
+func (s *Server) subWorkflowStats(r *http.Request, traceID string) (map[string]nodeStat, error) {
+	out, err := s.loadSubWorkflowStats(r.Context(), traceID)
+	if err != nil {
+		return nil, err
+	}
+	for node, st := range out { // the rows are closed: each check reads
+		reads, err := s.readsSubWorkflowRun(r, st.runID)
+		if err != nil {
+			return nil, err
+		}
+		if !reads {
+			st.runID = ""
+			out[node] = st
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) loadSubWorkflowStats(ctx context.Context, traceID string) (map[string]nodeStat, error) {
 	out := map[string]nodeStat{}
 	rows, err := s.db.QueryContext(ctx, subWorkflowRunsSQL, traceID)
 	if err != nil {
@@ -4063,18 +4118,20 @@ func (s *Server) subWorkflowStats(ctx context.Context, traceID string) (map[stri
 // sub-workflows, which halt at a step of their own. It is worked out here and
 // never stored as the run's reason, which would raise an alert.
 //
-// A sub-workflow's step may be on a scope this reader does not read: the run
-// list would not show it, and it is not named here either.
-func (s *Server) stoppedStep(ctx context.Context, haltedBy string) (map[string]any, error) {
+// Only what this reader could open is named: a run, and each sub-workflow's run
+// on the way to it, passes its own read check.
+func (s *Server) stoppedStep(r *http.Request, haltedBy string) (map[string]any, error) {
+	ctx := r.Context()
 	in := "" // the sub-workflow the step was in
 	for range workflow.MaxWorkflowDepth + 1 {
-		var name, by, scope, owner string
+		var name, by, scope, scopeOwner, owner string
 		var started bool
 		err := s.db.QueryRowContext(ctx, `
-			SELECT job_name, COALESCE(killed_by, ''), COALESCE(started_at, '') <> '', COALESCE(scope, ''), `+agencyid.RunScopeOwnerSQL("agencies_json")+`
-			  FROM runs WHERE id = ?`, haltedBy).Scan(&name, &by, &started, &scope, &owner)
+			SELECT job_name, COALESCE(killed_by, ''), COALESCE(started_at, '') <> '', COALESCE(scope, ''), `+agencyid.RunScopeOwnerSQL("agencies_json")+`,
+			       `+agencyid.ColumnOwnerSQL("runs", "owner_agency")+`
+			  FROM runs WHERE id = ?`, haltedBy).Scan(&name, &by, &started, &scope, &scopeOwner, &owner)
 		if err == nil {
-			if id, ok := auth.IdentityFrom(ctx); by == "" || ok && !id.Unrestricted() && !auth.ScopeReadableIn(id, owner, scope) {
+			if id, ok := auth.IdentityFrom(ctx); by == "" || ok && !id.Unrestricted() && (!id.ReadsAgency(owner) || !auth.ScopeReadableIn(id, scopeOwner, scope)) {
 				return nil, nil
 			}
 			out := map[string]any{"kind": "job", "name": name, "by": by, "started": started}
@@ -4094,6 +4151,9 @@ func (s *Server) stoppedStep(ctx context.Context, haltedBy string) (map[string]a
 			return nil, nil // cleaned up
 		}
 		if err != nil {
+			return nil, err
+		}
+		if reads, err := s.readsSubWorkflowRun(r, haltedBy); err != nil || !reads {
 			return nil, err
 		}
 		if cancelled == 1 {
@@ -4695,7 +4755,9 @@ func applyNodeStat(n map[string]any, id string, stats map[string]nodeStat) {
 		n["id"] = id
 	}
 	if cs, ok := stats[id]; ok {
-		n["id"] = cs.runID
+		if cs.runID != "" {
+			n["id"] = cs.runID
+		}
 		n["status"] = cs.status
 		n["durationMs"] = cs.durationMs
 	}
