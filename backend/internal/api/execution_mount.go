@@ -3911,6 +3911,27 @@ func (s *Server) readsWorkflowRun(r *http.Request, wrAgency string, stepsSnapsho
 	return true, "", nil
 }
 
+// childRunScopes is a workflow run's child runs as far as a read check looks at
+// them: each scope once. The page of a live run asks it at every poll, and
+// loadWorkflowChildRuns reads every run's values and outputs.
+func (s *Server) childRunScopes(ctx context.Context, wfTraceID string) ([]wfChildRun, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(scope, ''), `+agencyid.RunScopeOwnerSQL("agencies_json")+`
+		FROM runs WHERE workflow_run_id = ?`, wfTraceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []wfChildRun
+	for rows.Next() {
+		var cr wfChildRun
+		if err := rows.Scan(&cr.scope, &cr.scopeOwner); err != nil {
+			return nil, err
+		}
+		out = append(out, cr)
+	}
+	return out, rows.Err()
+}
+
 // readsSubWorkflowRun is the same question of a run by its id. A run's own read
 // check does not go down into its sub-workflows, so what is said of one on its
 // parent's page asks this (2.7.3).
@@ -3920,11 +3941,15 @@ func (s *Server) readsSubWorkflowRun(r *http.Request, traceID string) (bool, err
 	}
 	var agency string
 	var snapshot sql.NullString
-	if err := s.db.QueryRowContext(r.Context(), `SELECT `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, steps_snapshot
-		FROM workflow_runs WHERE id = ?`, traceID).Scan(&agency, &snapshot); err != nil {
+	err := s.db.QueryRowContext(r.Context(), `SELECT `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, steps_snapshot
+		FROM workflow_runs WHERE id = ?`, traceID).Scan(&agency, &snapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil // cleaned up since the caller saw it
+	}
+	if err != nil {
 		return false, err
 	}
-	children, err := s.loadWorkflowChildRuns(r, traceID)
+	children, err := s.childRunScopes(r.Context(), traceID)
 	if err != nil {
 		return false, err
 	}

@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,6 +123,18 @@ func TestTheWalkRecordsTheRunItStoppedAt(t *testing.T) {
 			}
 			defer stopRun(pool, res.TraceID, "stopped", "killed")()
 			defer simulateJobRuns(pool, res.TraceID, "next", "success")()
+			// Beside a stopped arm, only once that halt is recorded: the order
+			// in which keeping the first one blames the person.
+			for end := time.Now().Add(10 * time.Second); strings.Contains(name, "beside") || strings.Contains(name, "chains"); time.Sleep(20 * time.Millisecond) {
+				var noted bool
+				_ = pool.QueryRow(`SELECT halted_by_run IS NOT NULL FROM workflow_runs WHERE id = ?`, res.TraceID).Scan(&noted)
+				if noted {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("the stopped arm's halt was never recorded")
+				}
+			}
 			defer simulateJobRuns(pool, res.TraceID, "breaks", "failure")()
 			waitWorkflowTerminal(t, pool, res.TraceID)
 			var at, why string
