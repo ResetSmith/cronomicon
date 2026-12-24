@@ -4101,7 +4101,8 @@
                     <strong>950</strong>; the child records <code>trigger_kind='workflow'</code>). It is composition,
                     not inlined expansion: the child's result enters the parent's name-keyed results map exactly as a
                     job step's does, so <code>{fromStep}</code> references and branch conditions address it
-                    identically, and a step-level <code>retries</code> re-triggers the child whole.</p>
+                    identically, and a step-level <code>retries</code> re-triggers the child whole (since 2.7.3
+                    not once a person has stopped a step in it or cancelled it).</p>
                 <p><strong>What crosses the boundary, and what does not:</strong></p>
                 <div class="jargon">
                     <table>

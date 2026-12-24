@@ -590,7 +590,9 @@ func (e *Engine) runStep(
 	// the step is attempted (a barred job, FX-A1); the rest are only known here.
 	// Whether the WALK survives the failed step is continue_on_error's business,
 	// as it is there.
-	for attempt := 1; attempt <= retries && status == "danger" && !refused; attempt++ {
+	//
+	// Nor is one a person stopped (2.7.3): a stop that starts the job again is no stop.
+	for attempt := 1; attempt <= retries && status == "danger" && !refused && !e.stoppedByAPerson(ctx, traceID); attempt++ {
 		if ctx.Err() != nil {
 			break
 		}
@@ -1294,6 +1296,33 @@ func (e *Engine) noteHaltedBy(ctx context.Context, wfTraceID, childID string) er
 		}
 	}
 }
+
+// stoppedByAPerson is whether a person stopped this run or, of a sub-workflow's
+// run, cancelled it or stopped any run inside it: trying it again would start
+// what they stopped. It asks more than endedByAPerson, which is whether the
+// stop is what the failure came from. A stop recorded as a success or a warning
+// lets the walk go on, and forbids nothing. What cannot be read is not tried
+// again, as in asLeft.
+func (e *Engine) stoppedByAPerson(ctx context.Context, id string) bool {
+	var stopped bool
+	if err := e.db.QueryRowContext(ctx, stoppedByAPersonSQL, id).Scan(&stopped); err != nil {
+		e.log.Error("workflow: read whether a step was stopped", "trace", id, "err", err)
+		return true
+	}
+	return stopped
+}
+
+// CROSS JOIN holds the order: nothing runs ANALYZE, and runs is the large table.
+const stoppedByAPersonSQL = `
+	WITH RECURSIVE w(id) AS (
+		SELECT id FROM workflow_runs WHERE id = ?1
+		UNION
+		SELECT c.id FROM w CROSS JOIN workflow_runs c ON c.parent_workflow_run_id = w.id
+	)
+	SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND COALESCE(killed_by, '') <> '')
+	    OR EXISTS (SELECT 1 FROM w CROSS JOIN workflow_runs c ON c.id = w.id WHERE c.cancelled = 1)
+	    OR EXISTS (SELECT 1 FROM w CROSS JOIN runs r ON r.workflow_run_id = w.id
+	                WHERE COALESCE(r.killed_by, '') <> '' AND r.status NOT IN ('success', 'warning'))`
 
 // endedByAPerson is whether a step's run failed because someone stopped it, or
 // a sub-workflow's run because someone cancelled it or stopped the step it

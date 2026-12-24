@@ -517,6 +517,9 @@ export interface paths {
          *     Emits a run-end activity entry carrying killedBy, with the outcome
          *     following the disposition (an unclassified `killed` still records
          *     `failure`, so the default path is unchanged).
+         *
+         *     A workflow's step stopped this way is not tried again, whatever its
+         *     retries (v2.7.3).
          */
         post: operations["killJob"];
         delete?: never;

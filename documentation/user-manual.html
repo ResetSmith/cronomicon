@@ -5104,8 +5104,10 @@
                     sub-workflow's box shows how its run went.</p>
                 <p><strong>A workflow that failed because someone stopped a step</strong> says so (since 2.7.3):
                     <em>Why it failed: load was stopped by ops@example.com before it started</em>, and the step is
-                    marked <em>Stopped</em>. No alert is sent for it, since a person did it on purpose. A step with
-                    retries is tried again after a stop, so to end the whole workflow, cancel its run. Where
+                    marked <em>Stopped</em>. No alert is sent for it, since a person did it on purpose. A step
+                    that someone stopped is not tried again, whatever its retries (since 2.7.3; before, the next try
+                    started), nor is a sub-workflow in which someone stopped a step or whose run someone cancelled.
+                    A stop recorded as <em>Success</em> or <em>Warning</em> lets the workflow go on. Where
                     another step of a parallel block failed by itself, the page names no one: the workflow would have
                     failed anyway. For a run from before 2.7.3 only the step says who stopped it.</p>
 
