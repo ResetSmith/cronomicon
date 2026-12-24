@@ -160,10 +160,11 @@ func TestAWorkflowCancelledThroughAnotherEngineTriesNothingAgain(t *testing.T) {
 			set("running")
 			if c.inWait {
 				set("failure")
-				time.Sleep(3 * time.Second) // the walk looks every 2 s
 				if c.step.Type == "workflow" {
 					until("the sub-workflow ended", `SELECT COUNT(*) = 1 FROM workflow_runs WHERE workflow_name = 'child' AND status = 'failure'`)
 				}
+				// The walk looks every 2 s and then waits 4: 3 s on, it is in that wait.
+				time.Sleep(3 * time.Second)
 			}
 			if !workflow.New(pool, discardLog()).CancelTree(context.Background(), res.TraceID) {
 				t.Fatal("nothing was cancelled")
