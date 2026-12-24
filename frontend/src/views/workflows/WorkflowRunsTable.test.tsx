@@ -120,6 +120,17 @@ describe("WorkflowRunsTable in a panel (compact)", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
+  // 2.7.3: a sub-workflow's run said "Workflow step" and not whose.
+  it("names the workflow whose step a run was", async () => {
+    RUNS.push({ traceId: "wr-child", workflowName: "load", status: "success", triggerKind: "workflow", triggeredBy: "alice", parentWorkflowName: "nightly-load" } as never);
+    try {
+      renderPanel(true);
+      expect(await screen.findByText("Workflow step of nightly-load")).toBeTruthy();
+    } finally {
+      RUNS.pop();
+    }
+  });
+
   it("leaves them out when not wide", async () => {
     renderPanel(false);
     await waitFor(() => expect(document.querySelector("tbody tr")).toBeTruthy());

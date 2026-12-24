@@ -4175,7 +4175,8 @@
                     stamped where the child would have been (&ldquo;Refused: sub-workflow nesting would reach
                     depth&hellip;&rdquo;), so a parent failing with no obvious child has an answer in History.
                     Cancelling a parent propagates: the cancel walks <code>parent_workflow_run_id</code> depth-first,
-                    each child being its own run with its own walk. A restart still fails in-flight runs, parents and
+                    each child being its own run with its own walk. Since 2.7.3 a child's run names its parent
+                    (<em>Workflow step of nightly-load</em>) and its box in the parent's step graph has a status. A restart still fails in-flight runs, parents and
                     children alike &mdash; a nested run is just another running row to the orphan sweep.</p>
                 <p>In the visual editor the palette offers <strong>+ Sub-workflow</strong>; it renders as one collapsed
                     node. The one place it is not offered is as a <em>bare parallel arm</em> &mdash; wrap it in a
@@ -11705,7 +11706,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         workflow's run. The rules for <em>Job fails</em> (or <code>any</code> through the API) whose
                         target is <em>All Jobs</em> hear it; a rule that names a job does not. It is sent once, for the
                         workflow that was started and not for the sub-workflows under it, and not for a run someone
-                        cancelled or a workflow that went on past the step. A step that ran and failed has its job's own
+                        cancelled, one that failed because a person stopped its step (its page says who, since
+                        2.7.3), or a workflow that went on past the step. A step that ran and failed has its job's own
                         alert, and the workflow adds none; where one step ran and failed beside another that never
                         started, both are sent.</li>
                     <li><strong>A workflow that Cronomicon stopped following</strong> (since 2.7.2) sends the same alert:

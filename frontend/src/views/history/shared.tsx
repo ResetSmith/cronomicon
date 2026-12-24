@@ -1,5 +1,5 @@
 import { type CSSProperties, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { c } from "../../theme";
 import { Badge, CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel } from "../../components/ui";
 import { runnerLabel } from "../../components/score-model";
@@ -179,6 +179,17 @@ export function StoppedBadge({ by }: { by?: string | null }) {
     >
       Stopped
     </span>
+  );
+}
+
+/** 2.7.2 — the workflow run a step's run belongs to, opened on its own tab in its agency. */
+export function WorkflowRunLink({ run }: { run: { workflowTraceId?: string | null; workflowName?: string | null; ownerAgency?: string | null } }) {
+  const q = new URLSearchParams({ tab: "workflow-runs", trace: run.workflowTraceId ?? "" });
+  if (run.ownerAgency) q.set("agency", run.ownerAgency);
+  return (
+    <Link to={`/runs?${q.toString()}`} style={{ color: c.primary, textDecoration: "none" }} title="Open the workflow's run">
+      {run.workflowName || "a workflow"}
+    </Link>
   );
 }
 

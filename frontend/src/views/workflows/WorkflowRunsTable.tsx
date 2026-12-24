@@ -30,6 +30,8 @@ interface WorkflowRun {
   agencies?: string[];
   status?: string;
   triggeredBy?: string | null;
+  /** 2.7.3: the workflow whose step a sub-workflow's run was. */
+  parentWorkflowName?: string;
   scheduleName?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
@@ -295,7 +297,10 @@ export function WorkflowRunsTable({
             width: COL_W.user,
             tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
             // 2.7.2 (F2): the shared words; "Cronomicon" read as nobody.
-            cell: (w: WorkflowRun) => runTrigger({ kind: w.triggerKind, by: w.triggeredBy, schedule: w.scheduleName }),
+            cell: (w: WorkflowRun) => {
+              const by = runTrigger({ kind: w.triggerKind, by: w.triggeredBy, schedule: w.scheduleName, workflow: w.parentWorkflowName });
+              return <span title={by}>{by}</span>;
+            },
           },
           {
             key: "schedule",
