@@ -162,6 +162,17 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 		t.Errorf("the seed raises a %s notice: %s", n.Kind, n.Detail)
 	}
 
+	// The demo shows a sub-workflow's run beside its parent's, and a retried
+	// step (2.7.3), of which nothing on a demo installation said anything.
+	var nested, retried int
+	if err := pool.QueryRow(`SELECT
+	        (SELECT COUNT(*) FROM workflow_runs c JOIN workflow_runs p ON p.id = c.parent_workflow_run_id AND p.agency_id = c.agency_id
+	          WHERE instr(p.steps_snapshot, c.parent_node_id) > 0),
+	        (SELECT COUNT(*) FROM runs r JOIN runs f ON f.id = r.step_node_id JOIN workflow_runs w ON w.id = r.workflow_run_id
+	          WHERE r.id <> f.id AND instr(w.steps_snapshot, f.id) > 0)`).Scan(&nested, &retried); err != nil || nested != 1 || retried != 1 {
+		t.Errorf("sub-workflow runs %d, retried steps %d (%v); want one of each", nested, retried, err)
+	}
+
 	// A workflow run is its workflow's agency's (2.7.2): the lists go by the
 	// agency it records, and the demo agency's was empty.
 	var astray int

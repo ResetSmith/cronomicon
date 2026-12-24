@@ -8,7 +8,7 @@ import { useNameDisambiguator } from "../../utils/disambiguate";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
-import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, td, th, usePager } from "./shared";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, WorkflowRunLink, td, th, usePager } from "./shared";
 import { Btn, BtnLink, CappedList, CopyText, fieldLabelStyle, DetailCell, Section, When, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel, statusTone } from "../../components/ui";
 import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
@@ -133,17 +133,6 @@ interface Run {
     ansibleBecomeUser?: string;
     ansibleExtraVars?: Record<string, string>;
   } | null;
-}
-
-/** 2.7.2 — the workflow run a step's run belongs to, opened on its own tab in its agency. */
-export function WorkflowRunLink({ run }: { run: Pick<Run, "workflowTraceId" | "workflowName" | "ownerAgency"> }) {
-  const q = new URLSearchParams({ tab: "workflow-runs", trace: run.workflowTraceId ?? "" });
-  if (run.ownerAgency) q.set("agency", run.ownerAgency);
-  return (
-    <Link to={`/runs?${q.toString()}`} style={{ color: c.primary, textDecoration: "none" }} title="Open the workflow's run">
-      {run.workflowName || "a workflow"}
-    </Link>
-  );
 }
 
 // RX-17 — the forward because-of link. A reaction-fired run names its cause, and

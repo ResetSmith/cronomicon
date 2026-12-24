@@ -5098,7 +5098,21 @@
                 </ul>
                 <p><strong>Recent runs</strong>, in the workflow's expanded row, lists its runs with trace IDs and
                     child-job counts; click one to open its vertical <strong>Execution timeline</strong> (per-step status, duration and
-                    timing; system/bookkeeping steps show a ⚙ icon).</p>
+                    timing; system/bookkeeping steps show a ⚙ icon). A step that was retried has a line for each
+                    try there (<em>attempt 1 of 2</em>), and since 2.7.3 the step graph and the count of steps show
+                    how its last try ended; before, a step that failed and then succeeded stayed red. A
+                    sub-workflow's box shows how its run went.</p>
+                <p><strong>A workflow that failed because someone stopped a step</strong> says so (since 2.7.3):
+                    <em>Why it failed: load was stopped by ops@example.com before it started</em>, and the step is
+                    marked <em>Stopped</em>. No alert is sent for it, since a person did it on purpose. A step
+                    that someone stopped is not tried again, whatever its retries (since 2.7.3; before, the next try
+                    started), nor is a sub-workflow in which someone stopped a step or whose run someone cancelled.
+                    Past a stop recorded as <em>Success</em> or <em>Warning</em> the workflow goes on, but a
+                    sub-workflow it was in is still not tried again if a later step fails. To end the whole workflow,
+                    cancel its run: no further step or try starts, and a job already running is left to finish
+                    (before 2.7.3 a scheduled workflow could still try a failed step again). Where
+                    another step of a parallel block failed by itself, the page names no one: the workflow would have
+                    failed anyway. For a run from before 2.7.3 only the step says who stopped it.</p>
 
                 <h3>8.3 The per-instance Pause toggle</h3>
                 <div class="callout note">
@@ -7800,6 +7814,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         <em>File arrival</em>, or <em>Setup run by …</em>. A workflow a service account starts
                         reads <em>Token ci</em> too since 2.7.2; it used to be recorded as a person's start.
                     </p>
+                    <p><strong>A workflow that ran as a step of another</strong> reads <em>Workflow step of
+                        nightly-load</em> on the Workflow Runs tab too (since 2.7.3; it said only <em>Workflow
+                        step</em>), and its detail links to that workflow's run.</p>
                     <p><strong>A job that ran as part of a workflow</strong> says which one (since 2.7.2): a chip beside
                         its name in the list (<em>in nightly-load</em>), and in its detail a link that opens the
                         workflow's run on the Workflow Runs tab. The Dashboard's Recent errors use the same words, and so

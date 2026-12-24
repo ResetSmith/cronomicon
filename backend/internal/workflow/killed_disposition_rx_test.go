@@ -49,7 +49,9 @@ func stopRun(pool *sql.DB, wfTraceID, jobName, disposition string) func() {
 // simulateJobRuns is simulateRuns narrowed to ONE job name, so it cannot race
 // the operator stand-in above for a run that a test wants stopped rather than
 // completed. Without the narrowing the generic simulator can win the row first
-// and overwrite the disposition, which looks exactly like a product bug.
+// and overwrite the disposition, which looks exactly like a product bug. It
+// writes what a claim writes: a failed run no runner took, with the hint of why
+// it waited, reads as a step that never started.
 func simulateJobRuns(pool *sql.DB, wfTraceID, jobName, status string) func() {
 	done := make(chan struct{})
 	go func() {
@@ -61,7 +63,7 @@ func simulateJobRuns(pool *sql.DB, wfTraceID, jobName, status string) func() {
 				return
 			case <-ticker.C:
 				_, _ = pool.Exec(`
-					UPDATE runs SET status = ?, completed_at = ?
+					UPDATE runs SET status = ?, completed_at = ?, runner_name = 'r1', queued_reason = NULL
 					WHERE workflow_run_id = ? AND job_name = ? AND status = 'queued'`,
 					status, "2026-01-01T00:00:00Z", wfTraceID, jobName)
 			}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/db"
 )
 
@@ -53,5 +54,40 @@ func seeksRuns(t *testing.T, alias, query string, args ...any) {
 	all := strings.Join(plan, "\n")
 	if strings.Contains(all, "SCAN "+alias) || !strings.Contains(all, "SEARCH "+alias+" USING INDEX idx_runs_workflow") {
 		t.Errorf("every run is read:\n%s", all)
+	}
+}
+
+// 2.7.3: a workflow run's page finds its sub-workflows' runs by their parent,
+// and the list names a parent by its key, not by reading every workflow run.
+func TestSubWorkflowReadsSeekTheParent(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(pool); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]string{
+		subWorkflowRunsSQL: "SEARCH c USING INDEX idx_workflow_runs_parent",
+		`SELECT ` + agencyid.ParentWorkflowNameSQL("workflow_runs") + ` FROM workflow_runs WHERE id = ?`: "SEARCH pw USING",
+	} {
+		rows, err := pool.Query("EXPLAIN QUERY PLAN "+q, "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var a, b, c int
+			var step string
+			if err := rows.Scan(&a, &b, &c, &step); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, step)
+		}
+		rows.Close()
+		if all := strings.Join(plan, "\n"); strings.Contains(all, "SCAN") || !strings.Contains(all, want) {
+			t.Errorf("want %q:\n%s", want, all)
+		}
 	}
 }

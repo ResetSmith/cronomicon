@@ -9,11 +9,11 @@ import { badgeStyle, fmtDuration, type WfRunStep, type WfStep } from "./shared";
 import { StepChain } from "./StepChain";
 import { normalizeGraph } from "./graphView";
 import { RunLog } from "../history/RunLog";
-import { RunContact, definitionHref, shortTrace } from "../history/shared";
+import { RunContact, StoppedBadge, WorkflowRunLink, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
 import { fmtStamp } from "../../utils/datetime";
 import { Reason } from "../../components/Reason";
-import { isFailed } from "../../components/runVocabulary";
+import { TRIGGERED_BY, actorLabel, isFailed } from "../../components/runVocabulary";
 
 // WC-R1: the dagre canvas loads on demand (xyflow + dagre share the editor's chunk).
 const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ default: m.WorkflowCanvas })));
@@ -27,6 +27,11 @@ interface RunDetailResp {
   /** 2.7.2: why it was suppressed, or which step never started and why. */
   statusReason?: string | null;
   statusReasonText?: string;
+  /** 2.7.3: the step at which a person stopped it, on a failed run with no reason of its own. */
+  stoppedStep?: StoppedStep;
+  /** 2.7.3: the run whose step this one was. */
+  parentWorkflowName?: string;
+  parentTraceId?: string;
   steps?: WfRunStep[];
   graph?: WfStep[];
   workflowUid?: string | null;
@@ -34,6 +39,21 @@ interface RunDetailResp {
   ownerAgency?: string;
   /** 2.5.2 OP-2 — who to call: the workflow's annotation. */
   annotation?: { contact: string; critical: boolean; agencyContact?: string };
+}
+
+interface StoppedStep {
+  kind: "job" | "workflow";
+  name: string;
+  by?: string;
+  started: boolean;
+  inWorkflow?: string;
+}
+
+/** "load was stopped by ops@example.com before it started". */
+function stoppedWords(s: StoppedStep): string {
+  const what = s.inWorkflow ? `${s.name}, a step of ${s.inWorkflow},` : s.name;
+  if (s.kind === "workflow") return `${what} was cancelled`;
+  return `${what} was stopped${s.by ? ` by ${actorLabel(s.by)}` : ""}${s.started ? "" : " before it started"}`;
 }
 
 // Shared workflow-run drill-down (WB-O1/O3/O4/O5): a grouped step-graph view
@@ -86,8 +106,10 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   );
   const running = data?.status === "running" || data?.status === "queued";
   // WB-O3: a still-starting run reads differently from one that recorded none.
-  const noSteps = steps.length === 0 && <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>;
-  const stepGraph = steps.length > 0 && graph.length > 0 && (
+  const noSteps = steps.length === 0 && graph.length === 0 && <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>;
+  const outcomes = stepOutcomes(steps, graph);
+  // With no job run too: a workflow may run sub-workflows only.
+  const stepGraph = graph.length > 0 && (
     <Section title="Step graph" collapseId="workflowrun.graph">
       {g.useCanvas ? (
         <Suspense fallback={<div style={muted()}>Loading graph…</div>}>
@@ -110,12 +132,20 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
     </Section>
   );
   // 2.7.2: which step never started and why, or why the whole run was
-  // suppressed. Null when a step ran and failed: its own log says that.
-  const reason = data?.statusReason ? (
+  // suppressed. Null when a step ran and failed: its own log says that. 2.7.3:
+  // or which step a person stopped.
+  const reason = data?.statusReason || data?.stoppedStep ? (
     <div role="note" style={{ color: c.text, overflowWrap: "anywhere" }}>
       <strong>{isFailed(data.status) ? "Why it failed: " : "Reason: "}</strong>
-      <Reason stored={data.statusReason} text={data.statusReasonText} />
+      {data.statusReason ? <Reason stored={data.statusReason} text={data.statusReasonText} /> : stoppedWords(data.stoppedStep!)}
     </div>
+  ) : null;
+  // 2.7.3: a sub-workflow's run says whose step it was, and opens that run.
+  const parent = data?.parentWorkflowName ? (
+    <>
+      Workflow step of{" "}
+      <WorkflowRunLink run={{ workflowTraceId: data.parentTraceId, workflowName: data.parentWorkflowName, ownerAgency: data.ownerAgency }} />
+    </>
   ) : null;
 
   // On a workflow's own panel this opens inside its Recent runs, which is on a
@@ -126,6 +156,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
       <PanelStack style={{ gap: 18 }}>
         <PanelBar />
         {stale}
+        {parent && <div style={{ color: c.textSec }}>{parent}</div>}
         {reason}
         {notes}
         {noSteps}
@@ -157,12 +188,14 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
           {data?.durationMs != null && <>, took {fmtDuration(data.durationMs)}</>}
         </StripState>
         {/* How it was started is the row's to say: this answer has no
-            triggerKind, and the name alone reads a scheduled run as a person's. */}
+            triggerKind, and the name alone reads a scheduled run as a person's.
+            A sub-workflow's run is the one it does say (2.7.3). */}
+        {parent && <StripFact label={TRIGGERED_BY} value={parent} />}
         {data?.annotation && (
           <StripFact label="Contact" value={<RunContact contact={data.annotation.contact} critical={data.annotation.critical} agencyContact={data.annotation.agencyContact} />} />
         )}
-        <StripFact label="Steps" value={steps.filter((s) => s.stepType !== "system").length}>
-          {stepsWords(steps)}
+        <StripFact label="Steps" value={outcomes.length}>
+          {stepsWords(outcomes)}
         </StripFact>
         {reason && <StripRow>{reason}</StripRow>}
       </StatusStrip>
@@ -178,11 +211,19 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   );
 }
 
-/** How the steps went, only what is out of the ordinary: "1 failed, 2 skipped". */
-function stepsWords(steps: WfRunStep[]): string {
-  const jobs = steps.filter((s) => s.stepType !== "system");
-  const failed = jobs.filter((s) => isFailed(s.status)).length;
-  const skipped = jobs.filter((s) => s.status === "skipped").length;
+/** How each step that was reached went, once and as its last attempt left it:
+    one that failed and then succeeded has succeeded. A sub-workflow is a step
+    with no job run of its own, so only the graph has it. */
+function stepOutcomes(steps: WfRunStep[], graph: WfStep[]): (string | null | undefined)[] {
+  const subs = (nodes: WfStep[]): WfStep[] =>
+    nodes.flatMap((n) => [...(n.type === "workflow" && n.status ? [n] : []), ...[n.jobs, n.steps, n.pass, n.fail].flatMap((inner) => subs(inner ?? []))]);
+  return [...steps.filter((s) => s.stepType !== "system" && (s.attempts == null || s.attempt === s.attempts)), ...subs(graph)].map((s) => s.status);
+}
+
+/** What of it is out of the ordinary: "1 failed, 2 skipped". */
+function stepsWords(outcomes: (string | null | undefined)[]): string {
+  const failed = outcomes.filter((s) => isFailed(s)).length;
+  const skipped = outcomes.filter((s) => s === "skipped").length;
   return [failed && `${failed} failed`, skipped && `${skipped} skipped`].filter(Boolean).join(", ");
 }
 
@@ -248,7 +289,13 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
               <span style={{ fontWeight: 600, color: c.text, fontSize: c.fontSm, textDecoration: isSkipped ? "line-through" : "none" }}>
                 {step.stepName}
               </span>
+              {step.attempts != null && (
+                <span style={{ color: c.textSec, fontSize: c.fontXs }}>
+                  attempt {step.attempt} of {step.attempts}
+                </span>
+              )}
               <span style={badgeStyle(sColor)}>{statusLabel(step.status ?? "") || step.status || "—"}</span>
+              {step.stoppedBy && <StoppedBadge by={actorLabel(step.stoppedBy)} />}
               {step.id && (
                 <code title={step.id} style={{ fontFamily: c.mono, fontSize: c.fontXs, color: c.accent }}>
                   {shortTrace(step.id)}
@@ -264,6 +311,12 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
               </span>
             </div>
             {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>{step.detail}</div>}
+            {step.stoppedBy && (
+              <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>
+                Stopped by {actorLabel(step.stoppedBy)}
+                {!step.startedAt && " before it started"}
+              </div>
+            )}
             {step.startedAt && (
               <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
                 {fmtStamp(step.startedAt)} → {step.finishedAt ? fmtStamp(step.finishedAt) : "…"}

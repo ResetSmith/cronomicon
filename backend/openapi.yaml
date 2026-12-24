@@ -1042,6 +1042,9 @@ paths:
         Emits a run-end activity entry carrying killedBy, with the outcome
         following the disposition (an unclassified `killed` still records
         `failure`, so the default path is unchanged).
+
+        A workflow's step stopped this way is not tried again, whatever its
+        retries (v2.7.3).
       parameters: [{ $ref: '#/components/parameters/jobId' }, { $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: false
@@ -14635,6 +14638,14 @@ components:
         scope: { type: string }
         triggeredBy: { type: [string, 'null'], readOnly: true }
         scheduleName: { type: [string, 'null'], readOnly: true, description: Schedule entry that fired this workflow run; null for manual. }
+        parentWorkflowName:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.3: on a sub-workflow's run (triggerKind `workflow`), the workflow whose step it was, as it was
+            called then. Absent on any other run, when the parent's run has been cleaned up, and when the parent
+            is another agency's (possible before v2.4.2 only).
+        parentTraceId: { type: string, readOnly: true, description: "v2.7.3: the parent's workflow run, present with parentWorkflowName." }
         statusReason: { type: [string, 'null'], readOnly: true, description: "Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed." }
         statusReasonText: { type: string, readOnly: true, description: "v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null." }
         triggerKind:
@@ -14710,8 +14721,24 @@ components:
               description: >-
                 2.5.2 (OP-2) — the workflow's contact and critical flag, read now by
                 `workflowUid`; absent when the run has no workflow uid.
+            stoppedStep:
+              type: object
+              readOnly: true
+              description: >-
+                v2.7.3: the step at which a person stopped this run, on a failed run with no statusReason.
+                Absent when a step ran and failed by itself (another arm of a parallel block included), when the
+                caller may not read the step's run, once that run has been cleaned up, and on runs from before
+                v2.7.3.
+              required: [kind, name, started]
+              properties:
+                kind: { type: string, enum: [job, workflow], description: "A job's run that was stopped, or a sub-workflow's run that was cancelled." }
+                name: { type: string }
+                by: { type: string, description: Who stopped it; absent for a cancelled sub-workflow. }
+                started: { type: boolean, description: False when it was stopped while it still waited. }
+                inWorkflow: { type: string, description: The sub-workflow the step was in; absent for a step of this workflow's own. }
             steps:
               type: array
+              description: One entry per job run, oldest first; a retried step has one per attempt. A sub-workflow step has none (see graph).
               items: { $ref: '#/components/schemas/WorkflowRunStep' }
             graph:
               type: array
@@ -14729,7 +14756,7 @@ components:
         type: { type: string, enum: [job, parallel, branch, sequence, workflow] }
         name: { type: string }
         label: { type: string }
-        id: { type: string, description: Child-run trace id for a job node (drill-in to its log). }
+        id: { type: string, description: "The trace id of the step's run (a sub-workflow step's: its workflow run). Of a retried step, the last attempt's (v2.7.3; the first's before). The step's own id when it has no run yet, or for a sub-workflow run the caller may not read." }
         status: { $ref: '#/components/schemas/RunStatus' }
         durationMs: { type: [integer, 'null'] }
         jobs:
@@ -14779,6 +14806,9 @@ components:
         durationMs: { type: [integer, 'null'] }
         detail: { type: [string, 'null'], description: "Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain." }
         logFilePath: { type: [string, 'null'], readOnly: true }
+        attempt: { type: integer, description: "v2.7.3: which attempt of its step this run was, from 1. Present only where the step has more than one." }
+        attempts: { type: integer, description: "v2.7.3: how many attempts the step has made so far; present with attempt." }
+        stoppedBy: { type: string, description: "v2.7.3: who stopped this run; absent when no one did." }
         contextSnapshot:
           type: [object, 'null']
           additionalProperties: { type: string }

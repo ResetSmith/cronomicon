@@ -47,6 +47,7 @@ ssh_credential = <NULL>
 ssh_user = <NULL>
 started_at = <ts>
 status = skipped
+step_node_id = <node>
 suppressed_by_calendar = <NULL>
 target_groups = <NULL>
 target_host = db-1.internal

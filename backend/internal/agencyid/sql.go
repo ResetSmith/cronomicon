@@ -124,6 +124,14 @@ func StepWorkflowNameSQL(alias string) string {
 		` AND ` + Owner("wr.agency_id") + ` = ` + Owner(alias+".owner_agency") + `)`
 }
 
+// ParentWorkflowNameSQL is the name of the workflow whose step the row `alias`
+// of `workflow_runs` was (2.7.3), under StepWorkflowNameSQL's rule; NULL for one
+// that is no sub-workflow's run, or whose parent's run has been cleaned up.
+func ParentWorkflowNameSQL(alias string) string {
+	return `(SELECT pw.workflow_name FROM workflow_runs pw WHERE pw.id = ` + alias + `.parent_workflow_run_id` +
+		` AND ` + Owner("pw.agency_id") + ` = ` + Owner(alias+".agency_id") + `)`
+}
+
 // ScriptOwnerSQL is the owner of the row `alias` of `scripts`: its
 // repository's agency, by the no-owner rule.
 func ScriptOwnerSQL(alias string) string {
