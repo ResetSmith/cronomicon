@@ -12,7 +12,7 @@ import (
 // 2.5.1 SG2.8 (SG-18): a run's dictionary holds its own agency's values and
 // Global's, never another agency's — secrets, keys and repository tokens
 // alike — while the process-wide report still holds every one.
-func TestRedactionValuesForKeepsOtherAgenciesOut(t *testing.T) {
+func TestRedactionNamedForKeepsOtherAgenciesOut(t *testing.T) {
 	pool, cleanup := openTestDB(t)
 	defer cleanup()
 	kek, _ := randomBytes(32)
@@ -28,7 +28,7 @@ func TestRedactionValuesForKeepsOtherAgenciesOut(t *testing.T) {
 	}
 	seal := func(table, id, owner, plain string) {
 		t.Helper()
-		ct, nonce, wrapped, err := envelopeEncrypt(kek, []byte(plain))
+		ct, nonce, wrapped, err := envelopeEncryptAD(kek, []byte(plain), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,9 +54,13 @@ func TestRedactionValuesForKeepsOtherAgenciesOut(t *testing.T) {
 		}
 	}
 
-	fin, err := RedactionValuesFor(ctx, pool, cfg, []string{"ag-fin"})
+	named, err := RedactionNamedFor(ctx, pool, cfg, []string{"ag-fin"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	var fin []string
+	for _, v := range named {
+		fin = append(fin, v.Value)
 	}
 	for _, v := range []string{"fin-secret-value", "global-secret-value", "fin-repo-token"} {
 		if !slices.Contains(fin, v) {
@@ -71,7 +75,7 @@ func TestRedactionValuesForKeepsOtherAgenciesOut(t *testing.T) {
 	// 2.7.0: the same rows, each with its name. A secret is called by its key
 	// and a key by its label, with the owner's id; a settings token has no
 	// name; and another agency's rows are still not there to be named.
-	named, err := RedactionNamedFor(ctx, pool, cfg, []string{"ag-tax"})
+	named, err = RedactionNamedFor(ctx, pool, cfg, []string{"ag-tax"})
 	if err != nil {
 		t.Fatal(err)
 	}

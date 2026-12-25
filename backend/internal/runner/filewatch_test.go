@@ -248,7 +248,7 @@ func pauseJob(t *testing.T, svc *Service, source, name string) {
 	}
 }
 
-// setGlobalMaxConcurrent writes the fleet-wide cap scheduler.AtCapacity reads.
+// setGlobalMaxConcurrent writes the fleet-wide cap runcap.AtProduction reads.
 // The default is 5, so a test that wants the gate to trip must lower it rather
 // than seed five holders.
 func setGlobalMaxConcurrent(t *testing.T, svc *Service, n string) {

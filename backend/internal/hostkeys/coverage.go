@@ -275,22 +275,3 @@ func wildcardMatch(pattern, s string) bool {
 	}
 	return len(s) == 0
 }
-
-// Missing counts the hosts of a scope a runner does not trust, with the scope's
-// host count, so a caller can say "3 of 12".
-func Missing(ctx context.Context, database *sql.DB, agency, scopeName, runnerID string) (missing, total int, err error) {
-	hosts, err := PlanScope(ctx, database, agency, scopeName)
-	if err != nil {
-		return 0, 0, err
-	}
-	trusted, err := LoadTrusted(ctx, database, runnerID)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, h := range hosts {
-		if trusted.State(h) == StateNone {
-			missing++
-		}
-	}
-	return missing, len(hosts), nil
-}

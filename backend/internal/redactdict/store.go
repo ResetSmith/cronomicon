@@ -150,20 +150,6 @@ func (s *Store) Get(ctx context.Context) (*Dictionary, error) {
 	return cur.dict, cur.err
 }
 
-// Current returns the installed entry without triggering a rebuild — what
-// status surfaces and tests read.
-func (s *Store) Current() (dict *Dictionary, builtAt time.Time, err error) {
-	cur := s.current.Load()
-	if cur == nil {
-		return nil, time.Time{}, errors.New("redaction dictionary has never been built")
-	}
-	return cur.dict, cur.builtAt, cur.err
-}
-
-// Generation is the invalidation counter — an installer keys its
-// once-per-outage reporting on it.
-func (s *Store) Generation() uint64 { return s.gen.Load() }
-
 func (s *Store) rebuild(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,30 +183,11 @@ func (s *Store) rebuild(ctx context.Context) {
 	}
 }
 
-// Default store wiring — the same shape as auditlog.SetSink: one process-wide
-// instance, configured once in main, reachable without threading a dependency
-// through every writer.
-
-var std atomic.Pointer[Store]
-
-// Configure installs the process-wide store over the given database and
-// config, and registers Invalidate as the secrets change hook so every source
-// writer refreshes it. Call once at boot, after the database is open.
+// Configure builds the process-wide store over the given database and config,
+// and registers Invalidate as the secrets change hook so every source writer
+// refreshes it (Install hands it to the audit writers). Call once at boot, after the database is open.
 func Configure(database *sql.DB, cfg *config.Config) *Store {
 	s := NewStore(database, cfg)
-	std.Store(s)
 	secrets.SetRedactionChangeHook(s.Invalidate)
 	return s
-}
-
-// MaskString masks s with the process-wide dictionary. Before Configure, or
-// before the first build has produced anything, it returns s unchanged — the
-// fail-open half of AM-Q3; the installer in main is what reports it.
-func MaskString(s string) string {
-	st := std.Load()
-	if st == nil || s == "" {
-		return s
-	}
-	d, _ := st.Get(context.Background())
-	return d.RedactString(s)
 }

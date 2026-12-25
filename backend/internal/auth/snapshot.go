@@ -80,7 +80,7 @@ func GrantsChanged() { grantsGeneration.Add(1) }
 
 // GrantsGeneration reports how many times GrantsChanged has been called. It
 // exists so a writer's own package can test that it announces its changes
-// without reaching into a Service.
+// without reaching into a Service. Kept for that (2.7.3): `deadcode` lists it when run without the tests.
 func GrantsGeneration() uint64 { return grantsGeneration.Load() }
 
 // grantRow is one access_grants row, unexpanded.
@@ -220,7 +220,7 @@ func loadGrantSnapshot(ctx context.Context, db *sql.DB) (*grantSnapshot, error) 
 // token resolve through a Service's cached snapshot (grantsFor). This is the
 // same loader and the same expansion with no cache, for a caller that has a
 // database and no Service — the `grant-admin` tests, and the unit tests of what
-// a grant row means.
+// a grant row means. Kept for them (2.7.3): `deadcode` lists it when run without the tests.
 //
 // Group matching is EXACT: ad_group is plain TEXT with no COLLATE NOCASE and
 // the claim is trimmed but not case-folded, so a grant stored in a different

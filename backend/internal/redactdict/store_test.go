@@ -115,9 +115,6 @@ func TestStoreLifecycle(t *testing.T) {
 	pool, cfg, ctx := openPool(t), kekCfg(t), context.Background()
 	svc := secrets.New(pool, cfg, quietLog())
 	st := NewStore(pool, cfg)
-	if _, _, err := st.Current(); err == nil {
-		t.Fatal("Current before any build must report never-built")
-	}
 	d, err := st.Get(ctx)
 	if err != nil || d == nil {
 		t.Fatalf("first Get: dict=%v err=%v", d, err)
@@ -133,7 +130,7 @@ func TestStoreLifecycle(t *testing.T) {
 	if d, _ := st.Get(ctx); d.RedactString("rotated-token-value") == "rotated-token-value" {
 		t.Fatal("after Invalidate the next Get must see the new value")
 	}
-	gen := st.Generation()
+	gen := st.gen.Load()
 
 	// Break the database: the rebuild fails and the last good dictionary stays.
 	pool.Close()
@@ -145,8 +142,8 @@ func TestStoreLifecycle(t *testing.T) {
 	if d == nil || d.RedactString("rotated-token-value") == "rotated-token-value" {
 		t.Fatal("last good dictionary must survive a failed rebuild")
 	}
-	if st.Generation() != gen+1 {
-		t.Errorf("generation = %d, want %d", st.Generation(), gen+1)
+	if st.gen.Load() != gen+1 {
+		t.Errorf("generation = %d, want %d", st.gen.Load(), gen+1)
 	}
 }
 
@@ -187,25 +184,25 @@ func TestStoreConcurrentReadersNeverBlockOnRebuild(t *testing.T) {
 	wg.Wait()
 }
 
-// TestConfigureWiresTheChangeHook: the default store is invalidated by the
-// secrets hook, so a writer that calls RedactionSourceChanged refreshes it and
-// MaskString sees the new value.
+// TestConfigureWiresTheChangeHook: the configured store is invalidated by the
+// secrets hook, so a writer that calls RedactionSourceChanged refreshes it.
 func TestConfigureWiresTheChangeHook(t *testing.T) {
 	pool, cfg, ctx := openPool(t), kekCfg(t), context.Background()
-	t.Cleanup(func() { std.Store(nil); secrets.SetRedactionChangeHook(nil) })
-	if got := MaskString("before-configure"); got != "before-configure" {
-		t.Fatal("MaskString before Configure must be a no-op")
+	t.Cleanup(func() { secrets.SetRedactionChangeHook(nil) })
+	st := Configure(pool, cfg)
+	mask := func(s string) string {
+		d, _ := st.Get(ctx)
+		return d.RedactString(s)
 	}
-	Configure(pool, cfg)
 	svc := secrets.New(pool, cfg, quietLog())
-	if got := MaskString("hook-secret-value"); got != "hook-secret-value" {
+	if got := mask("hook-secret-value"); got != "hook-secret-value" {
 		t.Fatal("nothing stored yet")
 	}
 	// Service.Create calls RedactionSourceChanged itself (AM-4b).
 	if _, err := svc.Create(ctx, secrets.CreateInput{Key: "K", Source: "stored", Value: "hook-secret-value"}, "t"); err != nil {
 		t.Fatal(err)
 	}
-	if got := MaskString("x hook-secret-value y"); got != "x "+Mask+" y" {
-		t.Errorf("MaskString after a hooked write = %q", got)
+	if got := mask("x hook-secret-value y"); got != "x "+Mask+" y" {
+		t.Errorf("masking after a hooked write = %q", got)
 	}
 }

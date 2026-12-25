@@ -115,56 +115,6 @@ func ValidDay(s string) bool {
 	return err == nil && t.Format(DayFormat) == s
 }
 
-// Evaluate applies §2.2's rule to one instant's day.
-//
-//  1. only is non-empty and day is NOT in the union of those calendars → suppressed
-//  2. day is in any skip calendar, or in any GLOBAL calendar → suppressed
-//  3. otherwise → fire
-//
-// Skip is a veto and is evaluated last, so naming both roles is legal and
-// unambiguous ("only on fiscal-close days, but never on a holiday").
-//
-// # Dangling and empty calendars
-//
-// A named calendar absent from sets, or present with zero days, contributes the
-// empty set. No special case is needed: each polarity then fails toward its own
-// authored intent — a dangling skip binding FIRES (a visible, correctable
-// policy violation) while a dangling only binding NEVER FIRES (silence, which
-// is what "only run on these days" asked for). Fail-open-for-skip and
-// fail-closed-for-only fall out of set arithmetic rather than being legislated.
-// Dangling names are nonetheless prevented at both authoring boundaries and
-// flagged by CAL-16; this is the backstop, not the plan.
-// # Evaluation order, and why it is not §2.2's numbered order
-//
-// §2.2 numbers the only-check first and the skip-check second, noting that
-// "skip is a veto and is evaluated last". Both orders produce the SAME
-// SUPPRESSION DECISION in all four cases, because a day failing either rule is
-// suppressed either way. They differ only in ATTRIBUTION — which calendar the
-// audit row names — and there the numbered order is actively wrong:
-//
-//	only:[fiscal-close] + skip:[federal-holidays], firing on a holiday that is
-//	not a fiscal-close day
-//
-// Returning the only-verdict first makes this a Record:false only-suppression,
-// so the holiday skip leaves NO audit row — contradicting CAL-Q4's decided
-// invariant that skip suppressions always record. The same shape hides a global
-// change freeze (§2.8 explicitly wants the freeze named, so "nobody spends an
-// afternoon wondering why a job stopped firing"), narrowed to only-bound
-// entries. So the veto is evaluated first, which is also the plainer reading of
-// "skip is a veto": skip wins whenever it applies.
-func Evaluate(sets Set, skip, only []string, day string) Verdict {
-	return EvaluateFor(sets, "global", skip, only, day)
-}
-
-// EvaluateFor is Evaluate for an entry of an agency: the global tier is that
-// agency's global calendars only (§0a, 2.4.0). Evaluate is EvaluateFor for
-// Global's entries. Bound calendars apply whoever owns them: an entry binds
-// its own agency's at a write, and one bound before §0a to Global's keeps
-// that binding rather than start firing on its days.
-func EvaluateFor(sets Set, agency string, skip, only []string, day string) Verdict {
-	return EvaluateBindings(sets, agency, Bindings{EntrySkip: skip, EntryOnly: only}, day)
-}
-
 // Bindings are the calendars that bind one start (2.5.3, CA-30, CA-31): the
 // definition's own Forbid and Allow calendars, and, for a schedule's fire,
 // its entry's skip and only calendars.
@@ -192,6 +142,48 @@ func (b Bindings) Names() []string {
 // calendars must list the day in one of them: a union within a level, both
 // levels when both name some. When a Forbid decides on a day an Allow
 // calendar lists, the verdict says so: the Forbid prevails.
+//
+// # One level's rule (§2.2)
+//
+//  1. only is non-empty and day is NOT in the union of those calendars → suppressed
+//  2. day is in any skip calendar, or in any GLOBAL calendar of the agency
+//     (2.4.0) → suppressed
+//  3. otherwise → fire
+//
+// Skip is a veto and is evaluated last, so naming both roles is legal and
+// unambiguous ("only on fiscal-close days, but never on a holiday").
+//
+// # Dangling and empty calendars
+//
+// A named calendar absent from sets, or present with zero days, contributes the
+// empty set. No special case is needed: each polarity then fails toward its own
+// authored intent — a dangling skip binding FIRES (a visible, correctable
+// policy violation) while a dangling only binding NEVER FIRES (silence, which
+// is what "only run on these days" asked for). Fail-open-for-skip and
+// fail-closed-for-only fall out of set arithmetic rather than being legislated.
+// Dangling names are nonetheless prevented at both authoring boundaries and
+// flagged by CAL-16; this is the backstop, not the plan. Bound calendars apply
+// whoever owns them: an entry bound before 2.4.0 to Global's keeps that
+// binding rather than start firing on its days.
+//
+// # Evaluation order, and why it is not §2.2's numbered order
+//
+// §2.2 numbers the only-check first and the skip-check second, noting that
+// "skip is a veto and is evaluated last". Both orders produce the SAME
+// SUPPRESSION DECISION in all four cases, because a day failing either rule is
+// suppressed either way. They differ only in ATTRIBUTION — which calendar the
+// audit row names — and there the numbered order is actively wrong:
+//
+//	only:[fiscal-close] + skip:[federal-holidays], firing on a holiday that is
+//	not a fiscal-close day
+//
+// Returning the only-verdict first makes this a Record:false only-suppression,
+// so the holiday skip leaves NO audit row — contradicting CAL-Q4's decided
+// invariant that skip suppressions always record. The same shape hides a global
+// change freeze (§2.8 explicitly wants the freeze named, so "nobody spends an
+// afternoon wondering why a job stopped firing"), narrowed to only-bound
+// entries. So the veto is evaluated first, which is also the plainer reading of
+// "skip is a veto": skip wins whenever it applies.
 func EvaluateBindings(sets Set, agency string, b Bindings, day string) Verdict {
 	if agency == "" {
 		agency = "global"

@@ -20,7 +20,7 @@ func TestProductionSealsAreBound(t *testing.T) {
 	forbidden := regexp.MustCompile(`secrets\.EncryptString\(|secrets\.DecryptString\(|\.SealLegacy\(`)
 	// Inside this package: the unbound primitives are BindSeals' and the
 	// token functions' own.
-	inPackage := regexp.MustCompile(`\bDecryptString\(|\bEncryptString\(|\benvelopeEncrypt\(|\benvelopeDecrypt\(`)
+	inPackage := regexp.MustCompile(`\bDecryptString\(|\bEncryptString\(|\benvelopeEncryptAD\([^)]*, nil\)|\benvelopeDecryptAD\([^)]*, nil\)`)
 	allowedInPackage := map[string]bool{
 		"blob.go":      true, // defines the token functions
 		"kek.go":       true, // defines the primitives

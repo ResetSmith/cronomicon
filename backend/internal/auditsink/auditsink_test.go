@@ -296,7 +296,7 @@ func TestDisabledSinkWritesNothingAtAll(t *testing.T) {
 	if err := s.SetPath(""); err != nil {
 		t.Fatalf("SetPath(\"\") should disable cleanly: %v", err)
 	}
-	if got := s.Path(); got != "" {
+	if got := s.path; got != "" {
 		t.Errorf("Path() = %q after SetPath(\"\"), want empty", got)
 	}
 	s.Write(event("dropped-after-disable", day1))

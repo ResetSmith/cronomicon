@@ -72,28 +72,6 @@ func locOr(loc *time.Location) *time.Location {
 	return loc
 }
 
-// Next returns the next fire time strictly after `after` (evaluated in loc), and
-// ok=false if the expression is invalid or has no future occurrence.
-func Next(expr string, after time.Time, loc *time.Location) (time.Time, bool) {
-	sched, err := Parse(expr)
-	if err != nil {
-		return time.Time{}, false
-	}
-	next := sched.Next(after.In(locOr(loc)))
-	if next.IsZero() {
-		return time.Time{}, false
-	}
-	return next, true
-}
-
-// NextN returns up to n fire times strictly after `after` and at or before
-// `horizon` (evaluated in loc), soonest-first. It stops early at the horizon or
-// after n occurrences, whichever comes first — so it is safe to call with a
-// large n and a bounded horizon.
-func NextN(expr string, after, horizon time.Time, n int, loc *time.Location) []time.Time {
-	return NextNWindowed(expr, after, horizon, n, loc, nil)
-}
-
 // Window is a schedule entry's activation window: fires before Start or after
 // End are suppressed. A nil *Window, or a zero bound within it, is unbounded on
 // that side. Bounds are absolute instants — unlike the cron fields themselves,
@@ -125,40 +103,6 @@ func (w *Window) Pending(now time.Time) bool {
 // Expired reports whether the window has an end bound that has already passed.
 func (w *Window) Expired(now time.Time) bool {
 	return w != nil && !w.End.IsZero() && now.After(w.End)
-}
-
-// clampAfter advances `after` to the window's start when the start is later, so
-// the underlying schedule never yields a fire time before the window opens.
-func (w *Window) clampAfter(after time.Time) time.Time {
-	if w == nil || w.Start.IsZero() || !after.Before(w.Start) {
-		return after
-	}
-	// Step back a nanosecond so a fire exactly at Start is not skipped: the
-	// cron Next contract is strictly-after.
-	return w.Start.Add(-time.Nanosecond)
-}
-
-// past reports whether t lies beyond the window's end bound.
-func (w *Window) past(t time.Time) bool {
-	return w != nil && !w.End.IsZero() && t.After(w.End)
-}
-
-// NextNWindowed is NextN, restricted to an activation window.
-func NextNWindowed(expr string, after, horizon time.Time, n int, loc *time.Location, win *Window) []time.Time {
-	sched, err := Parse(expr)
-	if err != nil || n <= 0 {
-		return nil
-	}
-	out := make([]time.Time, 0, n)
-	cur := win.clampAfter(after).In(locOr(loc))
-	for len(out) < n {
-		cur = sched.Next(cur)
-		if cur.IsZero() || cur.After(horizon) || win.past(cur) {
-			break
-		}
-		out = append(out, cur)
-	}
-	return out
 }
 
 // NewWindow builds a *Window from optional bounds, returning nil when both are

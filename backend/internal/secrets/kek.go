@@ -239,18 +239,14 @@ func zero(b []byte) {
 	}
 }
 
-// envelopeEncrypt encrypts plaintext using envelope encryption:
+// envelopeEncryptAD encrypts plaintext using envelope encryption:
 //  1. Generate a random 256-bit DEK.
 //  2. Encrypt the plaintext with the DEK (AES-256-GCM, random nonce).
 //  3. Encrypt (wrap) the DEK with the KEK (AES-256-GCM, fresh nonce stored in wrappedDEK prefix).
 //
 // Returns (ciphertext, nonce, wrappedDEK) suitable for storing in the DB.
-func envelopeEncrypt(kek []byte, plaintext []byte) (ciphertext, nonce, wrappedDEK []byte, err error) {
-	return envelopeEncryptAD(kek, plaintext, nil)
-}
-
-// envelopeEncryptAD is envelopeEncrypt with additional data bound into both
-// GCM operations (the value under the DEK and the DEK under the KEK): 2.5.1
+//
+// ad is additional data bound into both GCM operations (the value under the DEK and the DEK under the KEK): 2.5.1
 // SG2.10 binds each sealed value to where it lives (Binding), so a value
 // copied into another row does not open there. nil is the unbound form every
 // value had before 2.5.1.
@@ -285,11 +281,6 @@ func envelopeEncryptAD(kek []byte, plaintext, ad []byte) (ciphertext, nonce, wra
 	copy(wrappedDEK[len(dekNonce):], wrappedDEKCiphertext)
 
 	return ciphertext, nonce, wrappedDEK, nil
-}
-
-// envelopeDecrypt reverses envelopeEncrypt.
-func envelopeDecrypt(kek, ciphertext, nonce, wrappedDEK []byte) ([]byte, error) {
-	return envelopeDecryptAD(kek, ciphertext, nonce, wrappedDEK, nil)
 }
 
 // envelopeDecryptAD reverses envelopeEncryptAD with the same additional data.

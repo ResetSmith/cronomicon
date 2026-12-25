@@ -419,3 +419,9 @@ func TestCalendarDaysCascadeOnDelete(t *testing.T) {
 		t.Errorf("%d orphan calendar_days rows survived the cascade, want 0", n)
 	}
 }
+
+// Evaluate is EvaluateBindings for an entry of Global's with calendars of its
+// own and none on its definition.
+func Evaluate(sets Set, skip, only []string, day string) Verdict {
+	return EvaluateBindings(sets, "global", Bindings{EntrySkip: skip, EntryOnly: only}, day)
+}

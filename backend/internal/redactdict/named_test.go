@@ -138,7 +138,7 @@ func TestNamesAreMadeSafe(t *testing.T) {
 
 // The dictionary with no names (the audit stream's) is what it was.
 func TestUnnamedDictionaryIsUnchanged(t *testing.T) {
-	d := New("supersecret", "password123", "SECRETLONG", "SECRET")
+	d := fromRaw("supersecret", "password123", "SECRETLONG", "SECRET")
 	cases := map[string]string{
 		"a supersecret b password123":  "a [REDACTED] b [REDACTED]",
 		"SECRETLONG and SECRET":        "[REDACTED] and [REDACTED]",

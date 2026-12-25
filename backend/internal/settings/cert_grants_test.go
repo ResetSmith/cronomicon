@@ -63,7 +63,7 @@ func (f *sshCAFix) revoked(t *testing.T) string {
 // scope and a name that is not a login are refused.
 func TestSC3_GrantsAreTheRunnersAgencys(t *testing.T) {
 	f := newGrantFix(t)
-	ch, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}, {ScopeID: "", Principal: "ansible"}}, "alice")
+	ch, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}, {ScopeID: "", Principal: "ansible"}}, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +90,11 @@ func TestSC3_GrantsAreTheRunnersAgencys(t *testing.T) {
 		"twice":                  {"rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "x"}, {ScopeID: "sc-a", Principal: "x"}}},
 		"the local runner":       {localRunnerIDForTest(t, f), []CertGrantInput{{ScopeID: "", Principal: "deploy"}}},
 	} {
-		if _, err := SetRunnerCertGrants(f.ctx, f.pool, c.runner, c.want, "alice"); !errors.Is(err, ErrValidation) {
+		if _, err := setRunnerCertGrants(f.ctx, f.pool, c.runner, "", c.want, "alice"); !errors.Is(err, ErrValidation) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-gone", nil, "alice"); !errors.Is(err, ErrRunnerNotFound) {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-gone", "", nil, "alice"); !errors.Is(err, ErrRunnerNotFound) {
 		t.Errorf("no runner: %v", err)
 	}
 }
@@ -115,7 +115,7 @@ func localRunnerIDForTest(t *testing.T, f *sshCAFix) string {
 // nor another runner's.
 func TestSC3_RemovingAGrantRevokes(t *testing.T) {
 	f := newGrantFix(t)
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{
 		{ScopeID: "sc-a", Principal: "deploy"}, {ScopeID: "sc-a", Principal: "ops"}, {ScopeID: "", Principal: "ansible"}}, "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestSC3_RemovingAGrantRevokes(t *testing.T) {
 	f.seedIssued(t, "c5-other-runner", "rn-2", "sc-a", `["deploy"]`, later)
 
 	// deploy@web-a goes: its certificate is revoked; ops@web-a stays.
-	ch, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{
+	ch, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{
 		{ScopeID: "sc-a", Principal: "ops"}, {ScopeID: "", Principal: "ansible"}}, "bob")
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestSC3_RemovingAGrantRevokes(t *testing.T) {
 
 	// ops@web-a goes, but ops on every scope is granted in the same change:
 	// still covered, nothing stamped.
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{
 		{ScopeID: "", Principal: "ops"}, {ScopeID: "", Principal: "ansible"}}, "bob"); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestSC3_RemovingAGrantRevokes(t *testing.T) {
 		t.Errorf("a covered certificate was stamped: %s", f.revoked(t))
 	}
 	// Every grant goes.
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{}, "bob"); err != nil {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{}, "bob"); err != nil {
 		t.Fatal(err)
 	}
 	if f.revoked(t) != "c1-deploy,c2-ops,c3-ansible" {
@@ -163,7 +163,7 @@ func TestSC3_RemovingAGrantRevokes(t *testing.T) {
 // unexpired certificate of it, on every scope (migration 1810's trigger).
 func TestSC3_AnOwnerChangeDropsGrantsAndRevokes(t *testing.T) {
 	f := newGrantFix(t)
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "", Principal: "deploy"}}, "alice"); err != nil {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{{ScopeID: "", Principal: "deploy"}}, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	f.seedIssued(t, "c1", "rn-1", "sc-a", `["deploy"]`, time.Now().Add(time.Hour))
@@ -204,7 +204,7 @@ func TestSC3_SourceAddresses(t *testing.T) {
 func TestSC3_TheSourceAddressNotice(t *testing.T) {
 	f := newGrantFix(t)
 	for _, r := range []string{"rn-1", "rn-2"} {
-		if _, err := SetRunnerCertGrants(f.ctx, f.pool, r, []CertGrantInput{{Principal: "deploy"}}, "alice"); err != nil {
+		if _, err := setRunnerCertGrants(f.ctx, f.pool, r, "", []CertGrantInput{{Principal: "deploy"}}, "alice"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -237,7 +237,7 @@ func TestSC3_TheSourceAddressNotice(t *testing.T) {
 // local runner takes no source addresses (finding 8).
 func TestSC3_TheReviewOfSC3b(t *testing.T) {
 	f := newGrantFix(t)
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "alice"); err != nil {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	f.seedIssued(t, "c1", "rn-1", "sc-a", `["deploy"]`, time.Now().Add(time.Hour))
@@ -262,7 +262,7 @@ func TestSC3_TheReviewOfSC3b(t *testing.T) {
 	if len(got) != 1 || !got[0].ScopeGone {
 		t.Fatalf("grants %+v", got)
 	}
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-2", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}, {ScopeID: "", Principal: "ops"}}, "alice"); err != nil {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-2", "", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}, {ScopeID: "", Principal: "ops"}}, "alice"); err != nil {
 		t.Errorf("an edit keeping a gone scope's grant: %v", err)
 	}
 	if _, err := SetRunnerCertSourceAddresses(f.ctx, f.pool, localRunnerIDForTest(t, f), []string{"10.0.0.0/8"}, "alice"); !errors.Is(err, ErrLocalRunnerNoCertificates) {

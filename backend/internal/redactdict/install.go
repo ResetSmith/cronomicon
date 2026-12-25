@@ -18,7 +18,7 @@ import (
 // The masker is fail-open in exactly one shape (AM-Q3): the dictionary that is
 // installed — complete, partial, or the last good one — is always applied; the
 // only thing that ever writes unmasked is a process in which no build has yet
-// produced anything. What Install adds over MaskString is the REPORTING: the
+// produced anything. What Install adds over Store.Get is the REPORTING: the
 // first mask that finds a standing outage (a partial build, or a failed rebuild
 // serving stale data) logs a WARN and writes one self-describing change_log
 // row, `Audit / redactor-unavailable`, so the gap is itself in the stream; the

@@ -71,7 +71,7 @@ type CertGrantInput struct {
 	Principal string `json:"principal"`
 }
 
-// CertGrantsChange is what SetRunnerCertGrants did.
+// CertGrantsChange is what SetRunnerCertGrantsOwnedBy did.
 type CertGrantsChange struct {
 	Added, Removed []CertGrantInput
 	// Revoked is how many of the runner's unexpired certificates the
@@ -115,29 +115,20 @@ func ListRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string
 	return out, rows.Err()
 }
 
-// SetRunnerCertGrants replaces a runner's grants with want, in one
-// transaction. Each scope must be of the runner's owner agency (the
-// same-agency rule, SC-9); the local runner and a runner of the built-in
-// agency take none. A removed grant stamps the runner's unexpired
-// certificates it covered revoked (SC-15), except those a grant the runner
-// keeps still covers. The caller has authorized the change on the runner's
-// owner.
-//
-// A route calls SetRunnerCertGrantsOwnedBy, with the owner it authorized the
-// caller on; this form judges no owner, for callers with none to compare.
-func SetRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string, want []CertGrantInput, actor string) (*CertGrantsChange, error) {
-	return setRunnerCertGrants(ctx, database, runnerID, "", want, actor)
-}
-
 // ErrRunnerOwnerChanged: 409 runner_owner_changed. The runner's owner is not
 // the one the caller was authorized on: it changed between the route's gate
 // and the write (the review of 2.5.8, item 13), and a grant on every scope of
 // "the agency" would otherwise land on the new owner's scopes.
 var ErrRunnerOwnerChanged = errors.New("the runner was given to another agency while its grants were being saved: reload and try again")
 
-// SetRunnerCertGrantsOwnedBy is SetRunnerCertGrants for a route: the runner's
-// owner, read in the transaction that writes, must still be expectedOwner
-// (the agency the caller was authorized on), else ErrRunnerOwnerChanged.
+// SetRunnerCertGrantsOwnedBy replaces a runner's grants with want, in one
+// transaction. Each scope must be of the runner's owner agency (the
+// same-agency rule, SC-9); the local runner and a runner of the built-in
+// agency take none. A removed grant stamps the runner's unexpired
+// certificates it covered revoked (SC-15), except those a grant the runner
+// keeps still covers. That owner, read in the transaction that writes, must
+// still be expectedOwner (the agency the caller was authorized on), else
+// ErrRunnerOwnerChanged.
 func SetRunnerCertGrantsOwnedBy(ctx context.Context, database *sql.DB, runnerID, expectedOwner string, want []CertGrantInput, actor string) (*CertGrantsChange, error) {
 	if expectedOwner == "" {
 		return nil, ErrRunnerOwnerChanged // fails closed: no owner to hold it to
@@ -145,6 +136,8 @@ func SetRunnerCertGrantsOwnedBy(ctx context.Context, database *sql.DB, runnerID,
 	return setRunnerCertGrants(ctx, database, runnerID, expectedOwner, want, actor)
 }
 
+// setRunnerCertGrants does its work; expectedOwner "" judges no
+// owner, which only a test of the write itself asks for.
 func setRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID, expectedOwner string, want []CertGrantInput, actor string) (*CertGrantsChange, error) {
 	seen := map[CertGrantInput]bool{}
 	for _, g := range want {

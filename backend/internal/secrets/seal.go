@@ -56,14 +56,15 @@ func (s *Sealer) Seal(b Binding, plaintext []byte) (Sealed, error) {
 // SealLegacy seals the way every value was sealed before 2.5.1, bound to
 // nothing (seal_format SealUnbound). It is for tests that hold a database as
 // an older release left it, and for nothing else: production code seals with
-// Seal and a Binding (bound_writers_test refuses any other caller).
+// Seal and a Binding (bound_writers_test refuses any other caller;
+// `deadcode` lists it when run without the tests, and it stays).
 func (s *Sealer) SealLegacy(plaintext []byte) (Sealed, error) {
 	kek, err := loadKEK(s.cfg)
 	if err != nil {
 		return Sealed{}, err
 	}
 	defer zero(kek)
-	ct, nonce, wrapped, err := envelopeEncrypt(kek, plaintext)
+	ct, nonce, wrapped, err := envelopeEncryptAD(kek, plaintext, nil)
 	if err != nil {
 		return Sealed{}, fmt.Errorf("seal: %w", err)
 	}
