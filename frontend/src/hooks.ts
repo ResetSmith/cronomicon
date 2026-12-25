@@ -30,12 +30,17 @@ export function useGet<T>(
   deps: unknown[] = [],
   intervalMs?: number,
 ) {
-  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean; refreshing: boolean }>({
+  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean; refreshing: boolean; stale: boolean }>({
     data: null,
     error: null,
     loading: true,
     refreshing: false,
+    // 2.7.3: the last two polls failed, so `data` is what was so before them.
+    // One failed poll is a blip and says nothing. For a view that claims
+    // something from an absence ("nothing failed"); a list just stays.
+    stale: false,
   });
+  const missedPolls = useRef(0);
   // refetch() marks the NEXT effect run as a refresh and bumps the nonce to
   // cause it. A ref, not effect-local state: the effect must be able to tell
   // "re-ran because refetch()" from "re-ran because a dep changed" (the latter
@@ -80,13 +85,19 @@ export function useGet<T>(
         settled = true;
         if (mode === "refresh") scopeEnd.current();
       };
+      const pollFailed = () => {
+        missedPolls.current += 1;
+        if (missedPolls.current === 2) setState((s) => ({ ...s, stale: true }));
+      };
       fetcher()
         .then(({ data, error }) => {
           if (cancelled) return;
           // Background poll hit a request-level error: leave the last good data
           // in place rather than clearing the view on a transient blip.
-          if (mode === "poll" && error) return;
+          if (mode === "poll" && error) return pollFailed();
+          missedPolls.current = 0;
           setState((s) => ({
+            stale: false,
             // On a failed refresh the last good data stays (the ?? falls back to
             // it); an initial failure clears to null exactly as before.
             data: (data as T) ?? (mode === "refresh" ? s.data : null),
@@ -101,8 +112,10 @@ export function useGet<T>(
           // aborted, parse failure). Surface it on initial load AND on refresh
           // — the operator asked for the refresh and is watching; only a
           // background poll swallows it (keep the last good data).
-          if (cancelled || mode === "poll") return;
+          if (cancelled) return;
+          if (mode === "poll") return pollFailed();
           setState((s) => ({
+            ...s,
             data: mode === "refresh" ? s.data : null,
             error: errMsg(e),
             loading: false,

@@ -316,15 +316,18 @@ function AgencyDashboard() {
   const failedPage = paged<Run>(failedQ.data);
   const failedRuns = failedPage.items;
   const failedCount = failedPage.totalItems;
-  const failedTile = paged<Run>(failedCountQ.data).totalItems;
+  // Never fewer than the strip counts beside it, which is another request's.
+  const failedTile = Math.max(paged<Run>(failedCountQ.data).totalItems, failedCount);
   const warnedPage = paged<Run>(warnedQ.data);
   const warnedRuns = warnedPage.items;
   const warnedCount = warnedPage.totalItems;
   const stoppedPage = paged<StoppedWorkflow>(stoppedQ.data);
   const stoppedWorkflows = stoppedPage.items;
   const stoppedCount = stoppedPage.totalItems;
-  // "Nothing has failed" is said only when all three have answered.
-  const verdictKnown = !!failedQ.data && !!warnedQ.data && !!stoppedQ.data;
+  // "Nothing has failed" is said only when all three have answered, and still
+  // do: the runs a restart cut off are in the stopped workflows' answer alone,
+  // so an old one of those beside a new one of the failures would hide them.
+  const verdictKnown = [failedQ, warnedQ, stoppedQ].every((x) => !!x.data && !x.stale);
   // Until each has answered or failed the strip waits: drawn from the first
   // answer, one that was dismissed came back for a moment on every visit.
   const verdictReady = [failedQ, warnedQ, stoppedQ].every((x) => !!x.data || !!x.error);
@@ -510,7 +513,7 @@ function AgencyDashboard() {
               <div style={{ display: "flex", width: 190 }}>
                 <StatTile
                   label="Failed (24h)"
-                  value={String(failedTile)}
+                  value={failedCountQ.data || failedTile > 0 ? String(failedTile) : "–"}
                   color={failedTile > 0 ? c.danger : c.textMuted}
                   tint={failedTile > 0 ? c.dangerBg : undefined}
                 />

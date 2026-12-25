@@ -8432,6 +8432,7 @@ export interface components {
          * @description A start that waits behind an active run: the job's concurrency policy is
          *     Queue and a run of its concurrency key is active. It becomes an ordinary
          *     Run when its turn comes, and is on GET /schedules/upcoming until then.
+         *     Past the queue's cap a start is refused instead (409 `queue_full`).
          *     Described since v2.7.3; the answer is older.
          */
         QueuedRun: {
@@ -14585,7 +14586,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `suppressed_by_calendar`: a freeze refused the start (since v2.5.9 the body also carries `freezes`, every freeze in force for the run's agency with the caller's `overridable` on each, and `overridable` for all; a service account's start refused by the job's own calendars carries neither). Or the concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. */
+            /** @description `suppressed_by_calendar`: a freeze refused the start (since v2.5.9 the body also carries `freezes`, every freeze in force for the run's agency with the caller's `overridable` on each, and `overridable` for all; a service account's start refused by the job's own calendars carries neither). Or the concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. Or a run of its key is active: `concurrency_conflict` under Forbid, `queue_full` under Queue once the queue is full. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18345,8 +18346,8 @@ export interface operations {
              *     concurrency cap is full (`concurrency_cap`), a Forbid-policy run
              *     is already active (`concurrency_conflict`), the job is paused
              *     (`job_paused`), a fleet-wide working calendar suppresses today
-             *     (`suppressed_by_calendar`), or another admission gate refused
-             *     (`run_refused`).
+             *     (`suppressed_by_calendar`), a Queue-policy job's queue is full
+             *     (`queue_full`), or another admission gate refused (`run_refused`).
              *
              *     FX-C: `job_paused` is raised on the TOKEN route only. A person
              *     clicking Run in the UI may override a pause — the dialog names it

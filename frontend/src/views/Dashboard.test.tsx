@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { groupMarks, scoreWindow, inWindow, type Mark } from "../components/score-model";
 import { c } from "../theme";
@@ -620,6 +620,29 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     await renderDashboard();
     await screen.findByText("Could not check for failures.");
     expect(screen.queryByText(/healthy/)).toBeNull();
+  });
+
+  // 2.7.3: the server leaves the runs a restart cut off out of the failures, so
+  // they are said by the stopped workflows alone: when that list stops
+  // answering, "healthy" would hide them.
+  it("stops saying healthy when a list no longer answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await renderDashboard();
+      await waitFor(() => expect(strip().textContent).toContain("healthy"));
+      feeds.stopped = null;
+      feeds.endedWithWorkflow = 25;
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(strip().textContent).toContain("healthy"); // one missed answer is a blip
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await screen.findByText("Could not check for failures.");
+      expect(screen.queryByText(/healthy/)).toBeNull();
+      feeds.stopped = [stopped()];
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await waitFor(() => expect(strip().textContent).toContain("1 workflow needs attention."));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says that a list is missing beside what the others hold", async () => {

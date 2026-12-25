@@ -9,9 +9,9 @@ import (
 
 // FX-F1 — the workflows LIST projects next-run through the full schedule spec.
 //
-// It used to select the cron column alone and project through bare
-// cronutil.Next, making it the one surface disagreeing with the engine: an
-// interval-mode entry showed NO next run (Next("") fails), and a windowed cron
+// It used to select the cron column alone and project through that
+// alone, making it the one surface disagreeing with the engine: an
+// interval-mode entry showed NO next run (an empty cron does not parse), and a windowed cron
 // showed a PHANTOM fire before its window opened. The workflow DETAIL was
 // already right (it routes through loadSchedules), so list and detail
 // disagreed about the same entry.
@@ -69,7 +69,7 @@ func TestWorkflowListProjectsTheFullScheduleSpec(t *testing.T) {
 		t.Fatal("interval-wf missing from list")
 	} else if at == nil || *at == "" {
 		t.Error("an interval-mode workflow schedule projects NO next run on the list — " +
-			"bare cronutil.Next cannot parse an empty cron, and the detail page disagrees")
+			"an empty cron does not parse, and the detail page disagrees")
 	} else if next, err := time.Parse(time.RFC3339, *at); err != nil || time.Until(next) > 61*time.Minute {
 		t.Errorf("interval-wf nextRunAt = %s — want within the next hour (the 1h interval)", *at)
 	}

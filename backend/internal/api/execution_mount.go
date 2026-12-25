@@ -599,7 +599,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	// been documented on the job row since the spec was written and assigned only
 	// on the DETAIL path, so every list consumer read a promise the list never
 	// kept. Computed through the full Spec (cron, interval, window) rather than
-	// bare cronutil.Next — the projection must not show a phantom fire outside an
+	// the cron expression alone — the projection must not show a phantom fire outside an
 	// entry's window, nor nothing at all for an interval-mode entry.
 	jobOwners := make([]nextRunOwner, 0, len(bases))
 	for _, j := range bases {

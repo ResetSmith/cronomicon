@@ -900,7 +900,9 @@ paths:
             ("global concurrency cap reached"); an agency's own cap
             (Agency.maxConcurrent) counts its runs waiting and running
             ("<agency>'s concurrency cap reached"). A run that is produced
-            still waits at the claim for a slot under both caps.
+            still waits at the claim for a slot under both caps. Or a run of
+            its key is active: `concurrency_conflict` under Forbid, `queue_full`
+            under Queue once the queue is full.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4577,8 +4579,8 @@ paths:
             concurrency cap is full (`concurrency_cap`), a Forbid-policy run
             is already active (`concurrency_conflict`), the job is paused
             (`job_paused`), a fleet-wide working calendar suppresses today
-            (`suppressed_by_calendar`), or another admission gate refused
-            (`run_refused`).
+            (`suppressed_by_calendar`), a Queue-policy job's queue is full
+            (`queue_full`), or another admission gate refused (`run_refused`).
 
             FX-C: `job_paused` is raised on the TOKEN route only. A person
             clicking Run in the UI may override a pause — the dialog names it
@@ -13038,6 +13040,7 @@ components:
         A start that waits behind an active run: the job's concurrency policy is
         Queue and a run of its concurrency key is active. It becomes an ordinary
         Run when its turn comes, and is on GET /schedules/upcoming until then.
+        Past the queue's cap a start is refused instead (409 `queue_full`).
         Described since v2.7.3; the answer is older.
       required: [queued, jobName, concurrencyKey, queueDepth, queuedBy]
       properties:
