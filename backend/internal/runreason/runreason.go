@@ -154,6 +154,16 @@ func Differs(stored string) string {
 	return ""
 }
 
+// Code is the stored text where it is a code that Words says in words, else "":
+// what the API sends beside a reason it gives in words only (2.7.3), for a
+// screen's tooltip. The manuals list the problems by code.
+func Code(stored string) string {
+	if stored = oneLine(stored); codeForm.MatchString(stored) && Words(stored) != stored {
+		return stored
+	}
+	return ""
+}
+
 // oneLine is s with every run of spaces and control characters made one space,
 // cut at maxWords characters.
 func oneLine(s string) string {

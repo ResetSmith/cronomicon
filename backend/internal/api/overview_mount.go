@@ -64,6 +64,8 @@ type attentionItem struct {
 	WorkflowName string `json:"workflowName,omitempty"`
 	// Reason is why the run failed, in words, where it recorded it (2.7.2 P12-5).
 	Reason string `json:"reason,omitempty"`
+	// ReasonCode is the stored code behind it, where there is one (2.7.3).
+	ReasonCode string `json:"reasonCode,omitempty"`
 	// Who to call (2.5.2 OP-1): the job's or workflow's annotation, read by
 	// annotateAttention. Absent on a sync item and on an unannotated one.
 	Contact  string `json:"contact,omitempty"`
@@ -466,7 +468,7 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 			return
 		}
 		out = append(out, attentionItem{Kind: kind, AgencyID: owner, AgencyName: names[owner], Name: name,
-			ID: nullStrPtr(idv), TraceID: nullStrPtr(trace), WorkflowName: workflow, Reason: runreason.Words(reason), At: at})
+			ID: nullStrPtr(idv), TraceID: nullStrPtr(trace), WorkflowName: workflow, Reason: runreason.Words(reason), ReasonCode: runreason.Code(reason), At: at})
 	}
 	scan := func(kind, q string, args ...any) error {
 		rows, err := s.db.QueryContext(ctx, q, args...)

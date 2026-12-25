@@ -880,10 +880,10 @@ paths:
                   $ref: '#/components/schemas/FreezeOverrideRequest'
       responses:
         '202':
-          description: Run accepted and queued/dispatched.
+          description: The run was accepted; with runAt, or behind an active run, it waits as a pending run.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Run' }
+              schema: { $ref: '#/components/schemas/JobRunStart' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -2335,7 +2335,7 @@ paths:
           description: Workflow run started (or, with runAt, a PendingRun was parked).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WorkflowRun' }
+              schema: { $ref: '#/components/schemas/WorkflowRunStart' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3177,6 +3177,13 @@ paths:
             being folded into it, so `?status=success&stopped=true` returns runs
             an operator stopped and recorded as a success — the state kill
             dispositions create, and one status alone cannot express.
+          schema: { type: boolean }
+        - name: endedWithWorkflow
+          in: query
+          description: >-
+            v2.7.3: `false` leaves out the runs that were ended only because their workflow was cut
+            off, where that workflow's own run says so (the `endedRuns` of `GET
+            /workflow-runs?ownFailure=true`); `true` returns only those.
           schema: { type: boolean }
         - { name: user, in: query, schema: { type: string } }
         - { name: runnerId, in: query, description: Filter by the runner (UUID) that executed the run., schema: { type: string } }
@@ -4548,10 +4555,10 @@ paths:
               additionalProperties: true
       responses:
         '202':
-          description: Run enqueued (or parked, when the body carried `runAt`).
+          description: Run enqueued (or parked, when the body carried `runAt` or an active run is ahead of it).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Run' }
+              schema: { $ref: '#/components/schemas/JobRunStart' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
           description: |
@@ -4633,12 +4640,10 @@ paths:
               additionalProperties: true
       responses:
         '202':
-          description: Workflow run started.
+          description: Workflow run started (or, with runAt, a PendingRun was parked).
           content:
             application/json:
-              schema:
-                type: object
-                additionalProperties: true
+              schema: { $ref: '#/components/schemas/WorkflowRunStart' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -4673,10 +4678,10 @@ paths:
               additionalProperties: true
       responses:
         '202':
-          description: Run enqueued (or parked, when the body carried `runAt`).
+          description: Run enqueued (or parked, when the body carried `runAt` or an active run is ahead of it).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Run' }
+              schema: { $ref: '#/components/schemas/JobRunStart' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
           description: As /trigger/jobs/{name}.
@@ -4719,12 +4724,10 @@ paths:
               additionalProperties: true
       responses:
         '202':
-          description: Workflow run started.
+          description: Workflow run started (or, with runAt, a PendingRun was parked).
           content:
             application/json:
-              schema:
-                type: object
-                additionalProperties: true
+              schema: { $ref: '#/components/schemas/WorkflowRunStart' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -13019,14 +13022,51 @@ components:
         fires when found ≤24h late, else marked missed); visible on GET
         /schedules/upcoming (adHoc: true) until it fires, is cancelled, or is
         missed.
+      required: [pending, id, runAt, scheduledBy]
       properties:
-        pending: { type: boolean, description: Always true — discriminates this 202 body from a Run. }
+        pending: { type: boolean, const: true, description: Always true — discriminates this 202 body from a Run. }
         id: { type: string, description: Pending-run id (cancellation handle). }
         jobName: { type: [string, 'null'] }
         jobSource: { type: [string, 'null'], enum: [git, cronomicon, null] }
         workflowName: { type: [string, 'null'] }
         runAt: { type: string, format: date-time }
         scheduledBy: { type: string }
+
+    QueuedRun:
+      type: object
+      description: |
+        A start that waits behind an active run: the job's concurrency policy is
+        Queue and a run of its concurrency key is active. It becomes an ordinary
+        Run when its turn comes, and is on GET /schedules/upcoming until then.
+        Described since v2.7.3; the answer is older.
+      required: [queued, jobName, concurrencyKey, queueDepth, queuedBy]
+      properties:
+        queued: { type: boolean, const: true, description: Always true — discriminates this 202 body from a Run. }
+        jobName: { type: string }
+        jobSource: { type: string, enum: [git, cronomicon] }
+        concurrencyKey: { type: string, description: What the runs ahead of it share with it. }
+        queueDepth: { type: integer, description: "How many starts wait on the key, this one included." }
+        queuedBy: { type: string }
+
+    JobRunStart:
+      description: |
+        The 202 answer to starting a job (v2.7.3; the answers themselves are
+        older): the Run; a PendingRun (`pending: true`) when the body carried
+        `runAt`; or a QueuedRun (`queued: true`) when it waits behind an active
+        run. A Run has neither key.
+      anyOf:
+        - { $ref: '#/components/schemas/Run' }
+        - { $ref: '#/components/schemas/PendingRun' }
+        - { $ref: '#/components/schemas/QueuedRun' }
+
+    WorkflowRunStart:
+      description: |
+        The 202 answer to starting a workflow (v2.7.3; the answers themselves
+        are older): the WorkflowRun, or a PendingRun (`pending: true`) when the
+        body carried `runAt`. A WorkflowRun has no `pending`.
+      anyOf:
+        - { $ref: '#/components/schemas/WorkflowRun' }
+        - { $ref: '#/components/schemas/PendingRun' }
 
     Schedule:
       type: object
@@ -14277,6 +14317,13 @@ components:
           type: string
           readOnly: true
           description: Whose the run is (v2.4.4, migration 1480); Global's is `global`. A link to another agency's run switches to its agency, and the Operations overview's Score names it.
+        agencies:
+          type: array
+          readOnly: true
+          items: { type: string }
+          description: >-
+            The names of the agencies the run was made for, as they were then (a run made since 2.4.0
+            has one). Described since v2.7.3; ownerAgency is the id.
         reactedToRunId:
           type: [string, 'null']
           readOnly: true
@@ -14805,6 +14852,7 @@ components:
         finishedAt: { type: [string, 'null'], format: date-time }
         durationMs: { type: [integer, 'null'] }
         detail: { type: [string, 'null'], description: "Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain." }
+        detailCode: { type: string, description: "v2.7.3: the stored code behind detail (runner_lost); absent where there is none." }
         logFilePath: { type: [string, 'null'], readOnly: true }
         attempt: { type: integer, description: "v2.7.3: which attempt of its step this run was, from 1. Present only where the step has more than one." }
         attempts: { type: integer, description: "v2.7.3: how many attempts the step has made so far; present with attempt." }
@@ -14878,6 +14926,10 @@ components:
           type: string
           readOnly: true
           description: "v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept)."
+        reasonCode:
+          type: string
+          readOnly: true
+          description: "v2.7.3: the stored code behind `reason` or `note` (`runner_lost`), where there is one."
         # config
         category: { type: [string, 'null'] }
         action: { type: [string, 'null'] }
@@ -19456,6 +19508,9 @@ components:
               reason:
                 type: string
                 description: 2.7.2 — why the run failed, in words, where it recorded a reason.
+              reasonCode:
+                type: string
+                description: 2.7.3 — the stored code behind `reason` (`runner_lost`), where there is one.
               contact:
                 type: string
                 description: >-

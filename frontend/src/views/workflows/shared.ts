@@ -66,6 +66,8 @@ export interface WfRunStep {
   finishedAt?: string | null;
   durationMs?: number | null;
   detail?: string | null;
+  /** 2.7.3: the stored code behind detail, where there is one. */
+  detailCode?: string;
   /** 2.7.3: which attempt of its step the run was, of how many so far; on a retried step only. */
   attempt?: number;
   attempts?: number;

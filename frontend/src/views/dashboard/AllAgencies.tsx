@@ -19,6 +19,7 @@ import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
 import { GLOBAL_AGENCY } from "../../globalName";
 import { inWorkflow } from "../../components/runVocabulary";
 import { byCount } from "../../utils/words";
+import { Reason } from "../../components/Reason";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5, OP-21 to OP-26; the
 // Operations overview of 2.4.4 F3 until then). One page across every agency,
@@ -55,6 +56,8 @@ type AttentionItem = {
   workflowName?: string;
   /** Why the run failed, in words, where it recorded it (P12-5). */
   reason?: string;
+  /** 2.7.3: the stored code behind it, where there is one. */
+  reasonCode?: string;
   // Who to call (2.5.2 OP-1): the job's or workflow's annotation.
   contact?: string;
   critical?: boolean;
@@ -670,7 +673,7 @@ function NeedsAttention({
                       <CriticalChip />
                     </span>
                   )}
-                  {it.reason && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}>{it.reason}</div>}
+                  {it.reason && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}><Reason stored={it.reasonCode ?? it.reason} text={it.reason} /></div>}
                   {/* OP-11 — a new failure is a new item; say it has history. */}
                   {it.previousAck && (
                     <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 3 }}>

@@ -22,9 +22,29 @@ func TestTheDashboardsPollDoesNotReadEveryRun(t *testing.T) {
 	seeksRuns(t, "r", runsEndedWithSQL(2), "a", "b")
 }
 
+// 2.7.3: counting the failures no workflow's row stands for is asked as often.
+// It walks up from a run by keys, and reads neither table whole.
+func TestTheFailedCountSeeksARunsWorkflow(t *testing.T) {
+	plan := queryPlan(t, "SELECT COUNT(*) FROM runs WHERE status = 'failure' AND created_at >= ? AND NOT "+runEndedWithWorkflowSQL, "a")
+	for _, table := range []string{"runs", "workflow_runs", "c"} {
+		if strings.Contains(plan, "SCAN "+table+"\n") || !strings.Contains(plan, "SEARCH "+table+" USING") {
+			t.Errorf("%s is read whole:\n%s", table, plan)
+		}
+	}
+}
+
 // seeksRuns fails unless the statement finds the runs it calls `alias` by
 // index. Nothing runs ANALYZE, so a new database plans as a large one does.
 func seeksRuns(t *testing.T, alias, query string, args ...any) {
+	t.Helper()
+	all := queryPlan(t, query, args...)
+	if strings.Contains(all, "SCAN "+alias) || !strings.Contains(all, "SEARCH "+alias+" USING INDEX idx_runs_workflow") {
+		t.Errorf("every run is read:\n%s", all)
+	}
+}
+
+// queryPlan is how SQLite would run the statement on a new database.
+func queryPlan(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	pool, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -51,10 +71,7 @@ func seeksRuns(t *testing.T, alias, query string, args ...any) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	all := strings.Join(plan, "\n")
-	if strings.Contains(all, "SCAN "+alias) || !strings.Contains(all, "SEARCH "+alias+" USING INDEX idx_runs_workflow") {
-		t.Errorf("every run is read:\n%s", all)
-	}
+	return strings.Join(plan, "\n") + "\n"
 }
 
 // 2.7.3: a workflow run's page finds its sub-workflows' runs by their parent,

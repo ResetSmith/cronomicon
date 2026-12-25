@@ -8413,18 +8413,55 @@ export interface components {
          *     missed.
          */
         PendingRun: {
-            /** @description Always true — discriminates this 202 body from a Run. */
-            pending?: boolean;
+            /**
+             * @description Always true — discriminates this 202 body from a Run.
+             * @constant
+             */
+            pending: true;
             /** @description Pending-run id (cancellation handle). */
-            id?: string;
+            id: string;
             jobName?: string | null;
             /** @enum {string|null} */
             jobSource?: "git" | "cronomicon" | null;
             workflowName?: string | null;
             /** Format: date-time */
-            runAt?: string;
-            scheduledBy?: string;
+            runAt: string;
+            scheduledBy: string;
         };
+        /**
+         * @description A start that waits behind an active run: the job's concurrency policy is
+         *     Queue and a run of its concurrency key is active. It becomes an ordinary
+         *     Run when its turn comes, and is on GET /schedules/upcoming until then.
+         *     Described since v2.7.3; the answer is older.
+         */
+        QueuedRun: {
+            /**
+             * @description Always true — discriminates this 202 body from a Run.
+             * @constant
+             */
+            queued: true;
+            jobName: string;
+            /** @enum {string} */
+            jobSource?: "git" | "cronomicon";
+            /** @description What the runs ahead of it share with it. */
+            concurrencyKey: string;
+            /** @description How many starts wait on the key, this one included. */
+            queueDepth: number;
+            queuedBy: string;
+        };
+        /**
+         * @description The 202 answer to starting a job (v2.7.3; the answers themselves are
+         *     older): the Run; a PendingRun (`pending: true`) when the body carried
+         *     `runAt`; or a QueuedRun (`queued: true`) when it waits behind an active
+         *     run. A Run has neither key.
+         */
+        JobRunStart: components["schemas"]["Run"] | components["schemas"]["PendingRun"] | components["schemas"]["QueuedRun"];
+        /**
+         * @description The 202 answer to starting a workflow (v2.7.3; the answers themselves
+         *     are older): the WorkflowRun, or a PendingRun (`pending: true`) when the
+         *     body carried `runAt`. A WorkflowRun has no `pending`.
+         */
+        WorkflowRunStart: components["schemas"]["WorkflowRun"] | components["schemas"]["PendingRun"];
         /**
          * @description A first-class Schedule (A10a): a standalone named cron (+ optional env)
          *     referenceable by N jobs/workflows via scheduleRefs. source ∈ {git, cronomicon}.
@@ -9525,6 +9562,8 @@ export interface components {
             readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /** @description Whose the run is (v2.4.4, migration 1480); Global's is `global`. A link to another agency's run switches to its agency, and the Operations overview's Score names it. */
             readonly ownerAgency?: string;
+            /** @description The names of the agencies the run was made for, as they were then (a run made since 2.4.0 has one). Described since v2.7.3; ownerAgency is the id. */
+            readonly agencies?: string[];
             /**
              * @description RX — the run whose completion CAUSED this one, for a reaction-fired
              *     run; null for every other run, which is every run that existed before
@@ -9963,6 +10002,8 @@ export interface components {
             durationMs?: number | null;
             /** @description Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain. */
             detail?: string | null;
+            /** @description v2.7.3: the stored code behind detail (runner_lost); absent where there is none. */
+            detailCode?: string;
             readonly logFilePath?: string | null;
             /** @description v2.7.3: which attempt of its step this run was, from 1. Present only where the step has more than one. */
             attempt?: number;
@@ -10023,6 +10064,8 @@ export interface components {
             readonly reason?: string;
             /** @description v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept). */
             readonly note?: string;
+            /** @description v2.7.3: the stored code behind `reason` or `note` (`runner_lost`), where there is one. */
+            readonly reasonCode?: string;
             category?: string | null;
             action?: string | null;
             target?: string | null;
@@ -13611,6 +13654,8 @@ export interface components {
                 workflowName?: string;
                 /** @description 2.7.2 — why the run failed, in words, where it recorded a reason. */
                 reason?: string;
+                /** @description 2.7.3 — the stored code behind `reason` (`runner_lost`), where there is one. */
+                reasonCode?: string;
                 /** @description 2.5.2 (OP-1) — the job's or workflow's annotation contact; absent when it has none, and on a sync item. */
                 contact?: string;
                 /** @description 2.5.2 (OP-1) — the annotation's critical flag; absent when false. */
@@ -14528,13 +14573,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run accepted and queued/dispatched. */
+            /** @description The run was accepted; with runAt, or behind an active run, it waits as a pending run. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["JobRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -15994,7 +16039,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkflowRun"];
+                    "application/json": components["schemas"]["WorkflowRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -16961,6 +17006,8 @@ export interface operations {
                  *     dispositions create, and one status alone cannot express.
                  */
                 stopped?: boolean;
+                /** @description v2.7.3: `false` leaves out the runs that were ended only because their workflow was cut off, where that workflow's own run says so (the `endedRuns` of `GET /workflow-runs?ownFailure=true`); `true` returns only those. */
+                endedWithWorkflow?: boolean;
                 user?: string;
                 /** @description Filter by the runner (UUID) that executed the run. */
                 runnerId?: string;
@@ -18267,13 +18314,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run enqueued (or parked, when the body carried `runAt`). */
+            /** @description Run enqueued (or parked, when the body carried `runAt` or an active run is ahead of it). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["JobRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -18361,15 +18408,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workflow run started. */
+            /** @description Workflow run started (or, with runAt, a PendingRun was parked). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkflowRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -18403,13 +18448,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run enqueued (or parked, when the body carried `runAt`). */
+            /** @description Run enqueued (or parked, when the body carried `runAt` or an active run is ahead of it). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["JobRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -18460,15 +18505,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workflow run started. */
+            /** @description Workflow run started (or, with runAt, a PendingRun was parked). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkflowRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
