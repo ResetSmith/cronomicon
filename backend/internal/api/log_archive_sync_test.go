@@ -56,7 +56,7 @@ func newSyncTestServer(t *testing.T, syncer api.LogArchiveSyncer, s3 *fakes3.Ser
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pool.Close() })
+	t.Cleanup(func() { api.ClosePool(t, pool) })
 	if err := db.Migrate(pool); err != nil {
 		t.Fatal(err)
 	}

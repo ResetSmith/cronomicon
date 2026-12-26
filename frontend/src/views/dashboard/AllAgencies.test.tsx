@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5; the Operations overview of 2.4.4 F3).
@@ -37,7 +37,7 @@ vi.mock("../../api/client", async (importOriginal) => {
         }
         if (path === "/runs") return { data: { items: RUNS } };
         if (path === "/me/context") return { data: CONTEXT };
-        if (path === "/overview") return { data: OVERVIEW };
+        if (path === "/overview") return OVERVIEW ? { data: OVERVIEW } : { error: { message: "no" } };
         if (path === "/overview/search") return { data: HITS };
         return { data: [] };
       }),
@@ -286,6 +286,38 @@ describe("the Operations overview (2.4.4 F3)", () => {
     renderAt("/?agency=overview");
     await screen.findByTestId("overview");
     expect(screen.getByLabelText("Status").textContent).toBe("Nothing needs attentionacross 2 agencies.");
+  });
+
+  // 2.7.3: the page keeps its last answer, so an old "nothing" must not go on
+  // being said once the server has stopped answering.
+  it("stops saying nothing needs attention when the server no longer answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const some = OVERVIEW as Record<string, unknown>;
+      const none = { ...some, attention: [], attentionTotal: 0 };
+      const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      const status = () => screen.getByLabelText("Status").textContent;
+      OVERVIEW = none;
+      renderAt("/?agency=overview");
+      await screen.findByTestId("overview");
+      OVERVIEW = null;
+      await poll();
+      expect(status()).toContain("Nothing needs attention"); // one missed answer is a blip
+      await poll();
+      expect(status()).toContain("Could not check what needs attention.");
+      expect(screen.queryByText(/Nothing needs attention/)).toBeNull();
+      OVERVIEW = some;
+      await poll();
+      expect(status()).toContain("2 items need attention");
+      expect(status()).not.toContain("Could not check");
+      OVERVIEW = null;
+      await poll();
+      await poll();
+      expect(status()).toContain("Could not check since"); // what it held is still shown
+      expect(status()).toContain("2 items need attention");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("draws the Score across every agency, its readout always showing, with an Agency column (F4)", async () => {

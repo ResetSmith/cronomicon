@@ -9,7 +9,7 @@ This page collects what to know before you move an installation to a newer relea
 - **Run `preflight` with the new image first.** It reads the existing database without changing it and lists, for this installation, what the upgrade will stop, move or change. Lines marked `!!` need action before you upgrade. You can run it while the old server is still up:
 
   ```bash
-  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.7.2 \
+  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.7.3 \
     preflight -db /var/lib/cronomicon/cronomicon.db
   ```
 
@@ -35,6 +35,30 @@ To roll back, restore the volume from the archive and start the previous version
 After an upgrade, a global administrator should read the **Notices** page, which lists by agency anything that needs a person.
 
 ## Notes by release
+
+### To 2.7.3 from 2.7.2
+
+A change of image with one migration, `2040_workflow_steps` (schema v2040), which applies itself at the first start: it adds two columns and changes no run already recorded. **Take a snapshot first**: it is the only way back to 2.7.2, which must not be started on a database 2.7.3 has opened. No `preflight` section, and the runner protocol stays 15, so agents need no upgrade. See the administrator manual's [From 2.7.2 to 2.7.3](documentation/administrator-manual.html#upgrade-2-7-3).
+
+Two things act differently:
+
+- **A step that someone stops is not tried again**, whatever its retries. Before, the next try started. That includes *Stop all queued*, stopping runs while revoking an SSH key, and a sub-workflow in which someone stopped a step or whose run someone cancelled. A step that fails by itself is tried again as before.
+- **Cancelling a scheduled workflow ends it at once.** Before, a step that failed after the cancel could still be tried again. A job already running is left to finish.
+
+What people will notice:
+
+- **A workflow run's page tells the whole story of a step.** A retried step shows how its last try ended, where one that failed and then succeeded stayed red; a step someone stopped says who; a sub-workflow's box has a status, and its own run names the workflow it was part of. For runs from before the upgrade, retried steps still show the first try.
+- **A runner's host-key lists show five rows and scroll**, problems first, with a filter. In a list filled in by hand, every line reads *Not approved here* and so counts as a problem.
+- **The line at the top of the Dashboard and of All agencies counts a workflow that was cut off once**, not again for each of its jobs. *Failed (24h)* still counts every failed run, so it can show more.
+- **A Dashboard left open while the server is down says it could not check**, where it went on saying all was healthy. Expect it during the upgrade itself; it clears when the server answers.
+
+The upgrade is itself a restart: a workflow it cuts off is marked failed and sends an alert, so upgrade when none is running.
+
+For scripts, dashboards and monitors:
+
+- In a workflow run's step graph, a retried step's `id` is its last try's run (it was the first's).
+- `presentInFile` is absent on an approved host key that a truncated `known_hosts` report does not show (it was `false`).
+- The API description now gives every answer to starting a job or workflow. The answers are the same, but a client generated from it gets new types for them.
 
 ### To 2.7.2 from 2.7.1
 
