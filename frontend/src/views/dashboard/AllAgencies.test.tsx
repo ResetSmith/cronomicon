@@ -267,6 +267,20 @@ describe("the Operations overview (2.4.4 F3)", () => {
     expect(screen.queryByLabelText("Status")).toBeNull();
   });
 
+  it("counts a cut-off workflow's runs once, with the workflow, in the strip and every one in the tile (2.7.3)", async () => {
+    OVERVIEW = {
+      ...(OVERVIEW as Record<string, unknown>),
+      agencies: [
+        { id: "ag-a", name: "agency-alpha", jobs: 5, pausedJobs: 0, workflows: 2, pausedWorkflows: 0, runs24h: { failure: 26 }, endedWithWorkflow24h: 25, stoppedWorkflows24h: 1, nextRunAt: null, repository: null, openNotices: 0 },
+        { id: "ag-b", name: "agency-beta", jobs: 4, pausedJobs: 0, workflows: 0, pausedWorkflows: 0, runs24h: { failure: 1 }, endedWithWorkflow24h: 0, stoppedWorkflows24h: 1, nextRunAt: null, repository: null, openNotices: 0 },
+      ],
+    };
+    renderAt("/?agency=overview");
+    await screen.findByTestId("overview");
+    expect(screen.getByLabelText("Status").textContent).toContain("2 failed · 2 workflow runs stopped in the last 24 hours.");
+    expect(screen.getByTestId("all-agencies-tiles").textContent).toContain("27Failed (24h)");
+  });
+
   it("says when nothing needs attention", async () => {
     OVERVIEW = { ...(OVERVIEW as Record<string, unknown>), attention: [], attentionTotal: 0 };
     renderAt("/?agency=overview");

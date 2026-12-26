@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 )
 
 // 2.7.2 P12-5 (UN-Q19): the Dashboard lists the workflows an alert is sent for
@@ -105,7 +106,7 @@ func TestTheWorkflowsNoFailedJobSpeaksFor(t *testing.T) {
 func TestARunIsCountedOnceWithItsWorkflow(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
-	const day = "2026-12-10T10:00:00Z"
+	day := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) // within the overview's day
 	wf := func(id, status, reason, parent string, cancelled int, agency string) {
 		exec(`INSERT INTO workflow_runs (id, workflow_name, workflow_source, status, triggered_by, trigger_kind, created_at, completed_at, agency_id, queued_reason, parent_workflow_run_id, cancelled)
 			VALUES (?, 'nightly', 'git', ?, 't', 'manual', ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), ?)`,
@@ -192,5 +193,26 @@ func TestARunIsCountedOnceWithItsWorkflow(t *testing.T) {
 		if !slices.Equal(without, want) {
 			t.Errorf("%s: endedWithWorkflow=false = %v, want %v", group, without, want)
 		}
+	}
+
+	// The All agencies page counts them so too, per agency: what it leaves is
+	// what each agency's own Dashboard says.
+	rec := gateReq(t, h, http.MethodGet, "/api/v1/overview", gAllViewer, "")
+	var over struct {
+		Agencies []struct {
+			ID                                        string
+			Runs24h                                   map[string]int
+			EndedWithWorkflow24h, StoppedWorkflows24h int
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &over); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("overview: %d %v: %s", rec.Code, err, rec.Body)
+	}
+	got := map[string][3]int{}
+	for _, a := range over.Agencies {
+		got[a.ID] = [3]int{a.Runs24h["failure"] + a.Runs24h["lost"], a.EndedWithWorkflow24h, a.StoppedWorkflows24h}
+	}
+	if fin, tax := got["ag:FIN"], got["ag:TAX"]; fin != [3]int{33, 27, 1} || tax != [3]int{1, 0, 0} {
+		t.Errorf("the overview's failed, ended with a workflow, stopped: FIN %v, want [33 27 1]; TAX %v, want [1 0 0]", fin, tax)
 	}
 }

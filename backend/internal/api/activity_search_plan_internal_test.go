@@ -25,10 +25,15 @@ func TestTheDashboardsPollDoesNotReadEveryRun(t *testing.T) {
 // 2.7.3: counting the failures no workflow's row stands for is asked as often.
 // It walks up from a run by keys, and reads neither table whole.
 func TestTheFailedCountSeeksARunsWorkflow(t *testing.T) {
-	plan := queryPlan(t, "SELECT COUNT(*) FROM runs WHERE status = 'failure' AND created_at >= ? AND NOT "+runEndedWithWorkflowSQL, "a")
-	for _, table := range []string{"runs", "workflow_runs", "c"} {
-		if strings.Contains(plan, "SCAN "+table+"\n") || !strings.Contains(plan, "SEARCH "+table+" USING") {
-			t.Errorf("%s is read whole:\n%s", table, plan)
+	for _, query := range []string{
+		"SELECT COUNT(*) FROM runs WHERE status = 'failure' AND created_at >= ? AND NOT " + runEndedWithWorkflowSQL,
+		overviewRunsSQL,
+	} {
+		plan := queryPlan(t, query, "a")
+		for _, table := range []string{"runs", "workflow_runs", "c"} {
+			if strings.Contains(plan, "SCAN "+table+"\n") || !strings.Contains(plan, "SEARCH "+table+" USING") {
+				t.Errorf("%s is read whole:\n%s", table, plan)
+			}
 		}
 	}
 }

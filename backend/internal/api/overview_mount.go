@@ -15,6 +15,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
 // The Operations overview and the switcher's badges (2.4.4 S5; plan-2.4.4
@@ -48,9 +49,13 @@ type overviewAgency struct {
 	Workflows       int            `json:"workflows"`
 	PausedWorkflows int            `json:"pausedWorkflows"`
 	Runs24h         map[string]int `json:"runs24h"`
-	NextRunAt       *string        `json:"nextRunAt"`
-	Repository      *overviewRepo  `json:"repository"`
-	OpenNotices     int            `json:"openNotices"`
+	// 2.7.3: the failures in Runs24h a stopped workflow stands for, and the
+	// workflows stopped, so the page counts them as the agency's Dashboard does.
+	EndedWithWorkflow24h int           `json:"endedWithWorkflow24h"`
+	StoppedWorkflows24h  int           `json:"stoppedWorkflows24h"`
+	NextRunAt            *string       `json:"nextRunAt"`
+	Repository           *overviewRepo `json:"repository"`
+	OpenNotices          int           `json:"openNotices"`
 }
 
 type attentionItem struct {
@@ -130,6 +135,12 @@ func runOutcome(status, reason string) string {
 	}
 	return status
 }
+
+// overviewRunsSQL is the day's runs by owner, status and reason, and how many of
+// the failed ones ended only because their workflow was cut off (2.7.3).
+var overviewRunsSQL = `SELECT ` + runOwnerSQL + `, status, COALESCE(queued_reason, ''), COUNT(*),
+	       SUM(status IN ('failure', 'killed') AND ` + runEndedWithWorkflowSQL + `)
+	  FROM runs WHERE created_at >= ? AND kind = 'job' GROUP BY 1, 2, 3`
 
 func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	if !requireOverview(w, r) {
@@ -214,25 +225,34 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Runs in the last 24 hours, by outcome (1480's owner, its index).
-	rows, err = s.db.QueryContext(ctx, `SELECT `+runOwnerSQL+`, status, COALESCE(queued_reason, ''), COUNT(*)
-		  FROM runs WHERE created_at >= ? AND kind = 'job' GROUP BY 1, 2, 3`, since)
+	rows, err = s.db.QueryContext(ctx, overviewRunsSQL, since)
 	if err != nil {
 		fail(err)
 		return
 	}
 	for rows.Next() {
 		var owner, status, reason string
-		var n int
-		if err := rows.Scan(&owner, &status, &reason, &n); err != nil {
+		var n, ended int
+		if err := rows.Scan(&owner, &status, &reason, &n, &ended); err != nil {
 			rows.Close()
 			fail(err)
 			return
 		}
 		if a := at(owner); a != nil {
 			a.Runs24h[runOutcome(status, reason)] += n
+			a.EndedWithWorkflow24h += ended
 		}
 	}
 	rows.Close()
+
+	// The workflows that failed with no failed job to speak for them, by when
+	// they ended (GET /workflow-runs?ownFailure=true&endedFrom=).
+	if err := count(`SELECT `+agencyid.Owner("agency_id")+`, COUNT(*), 0
+		  FROM workflow_runs WHERE completed_at >= '`+since+`' AND `+workflow.StoppedSQL+` GROUP BY 1`,
+		func(a *overviewAgency, n, _ int) { a.StoppedWorkflows24h += n }); err != nil {
+		fail(err)
+		return
+	}
 
 	// Each agency's repository's last sync.
 	rows, err = s.db.QueryContext(ctx, `SELECT agency_id, last_status, last_synced_at FROM git_repos`)

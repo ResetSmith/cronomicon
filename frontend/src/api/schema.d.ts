@@ -13633,6 +13633,10 @@ export interface components {
                 runs24h: {
                     [key: string]: number;
                 };
+                /** @description v2.7.3 — how many of the failed runs in `runs24h` ended only because their workflow was cut off; that workflow is in `stoppedWorkflows24h` (GET /runs?endedWithWorkflow=true). */
+                endedWithWorkflow24h: number;
+                /** @description v2.7.3 — workflow runs that ended in the last 24 hours, failed with no failed job to say why (GET /workflow-runs?ownFailure=true). */
+                stoppedWorkflows24h: number;
                 /** Format: date-time */
                 nextRunAt?: string | null;
                 repository?: {
