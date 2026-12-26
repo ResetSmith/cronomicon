@@ -99,7 +99,7 @@ export function useCalendarDays(refs: CalendarRef[]): { days: DaysByCalendar; lo
  * useAgencyCalendars — the calendars an entry of one agency is judged by
  * (2.4.1), as the scheduler judges it: the entry's bound names resolve within
  * its agency, and only that agency's global calendars apply (calendar.Load and
- * EvaluateFor, since 2.4.0's I2). Two agencies may each have a calendar of a
+ * EvaluateBindings, since 2.4.0's I2). Two agencies may each have a calendar of a
  * name; by the name alone a preview read the other's days, and a picker
  * offered both.
  *

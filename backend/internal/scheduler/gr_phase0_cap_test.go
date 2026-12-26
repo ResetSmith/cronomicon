@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"database/sql"
+	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestScheduledFiresOfAProjectJobWithNoCheckoutAgentDoNotFillTheCap(t *testin
 	seedJobRow(t, pool, "plain", 1)
 	s := New(pool, quietLog(), nil)
 	fire := func(job, runType string) { s.fire("git", job, "uid-"+job, runType, "", "Allow", "", "nightly", "") }
-	limit := maxConcurrentDB(ctxb(), pool)
+	limit := runcap.Max(ctxb(), pool)
 
 	// More fires than the cap allows, with nothing registered that allows
 	// checkout: none is queued, one row says why, and the cap is untouched.
@@ -75,7 +76,7 @@ func TestScheduledFiresOfAProjectJobWithNoCheckoutAgentDoNotFillTheCap(t *testin
 	if n := runsOf(t, pool, "proj", "skipped"); n != 1 {
 		t.Errorf("skipped rows after %d refused fires of one day = %d, want 1 (a standing refusal)", limit+2, n)
 	}
-	if AtCapacity(ctxb(), pool, "global") {
+	if runcap.AtProduction(ctxb(), pool, "global").Reached {
 		t.Fatalf("the installation is at capacity after fires that were all refused")
 	}
 	// Another job's fire is not held up.

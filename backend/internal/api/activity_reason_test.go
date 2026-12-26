@@ -44,7 +44,7 @@ func TestActivitySaysWhichWorkflowAndWhy(t *testing.T) {
 	row("run-end", "failure", "extract", "", "t-gone", "") // past its retention
 
 	type entry struct {
-		Kind, TraceID, WorkflowName, Reason, Note string
+		Kind, TraceID, WorkflowName, Reason, Note, ReasonCode string
 	}
 	get := func(q string) map[string]entry {
 		t.Helper()
@@ -75,6 +75,12 @@ func TestActivitySaysWhichWorkflowAndWhy(t *testing.T) {
 	} {
 		if e, ok := got[key]; !ok || [3]string{e.WorkflowName, e.Reason, e.Note} != want {
 			t.Errorf("%s = %+v, want %v", key, e, want)
+		}
+	}
+	// 2.7.3: the code behind the words, where there is one.
+	for key, want := range map[string]string{"run-end t-lost": "runner_lost", "run-end t-ok": "log_not_redactable", "run-start t-lost": "", "run-end t-frozen": "", "workflow-end wr-a": ""} {
+		if got[key].ReasonCode != want {
+			t.Errorf("%s: reasonCode = %q, want %q", key, got[key].ReasonCode, want)
 		}
 	}
 	// The name a step's row shows finds it; another agency's does not.

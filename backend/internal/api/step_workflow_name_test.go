@@ -53,17 +53,22 @@ func TestAStepsRunNamesItsWorkflow(t *testing.T) {
 	// 2.7.2 P12-5: an item says why, in words, and says nothing it does not know.
 	exec(`UPDATE runs SET queued_reason = 'executor_lost' WHERE id = 'r-fin-step'`)
 	exec(`UPDATE workflow_runs SET queued_reason = 'load did not start: x' WHERE status = 'failure'`)
-	named, why := map[string]any{}, map[string]any{}
+	named, why, code := map[string]any{}, map[string]any{}, map[string]any{}
 	for _, it := range get("/api/v1/overview")["attention"].([]any) {
 		row := it.(map[string]any)
 		named[row["kind"].(string)+" "+row["name"].(string)] = row["workflowName"]
 		why[row["kind"].(string)+" "+row["name"].(string)] = row["reason"]
+		code[row["kind"].(string)+" "+row["name"].(string)] = row["reasonCode"]
 	}
 	if got := why["job_failed s0-fin-job"]; got != runreason.Words(runreason.ExecutorLost) {
 		t.Errorf("a failed job's reason = %v", got)
 	}
 	if got := why["workflow_failed s0-tax-flow"]; got != "load did not start: x" {
 		t.Errorf("a failed workflow's reason = %v (items %v)", got, why)
+	}
+	// 2.7.3: the code behind the words, and none behind a sentence.
+	if a, b := code["job_failed s0-fin-job"], code["workflow_failed s0-tax-flow"]; a != runreason.ExecutorLost || b != nil {
+		t.Errorf("the codes = %v and %v", a, b)
 	}
 	if named["job_failed s0-fin-job"] != want {
 		t.Errorf("needs attention: %v, want s0-fin-job in %q", named, want)

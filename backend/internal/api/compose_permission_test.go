@@ -132,7 +132,7 @@ func composeJobID(t *testing.T, pool *sql.DB, name string) string {
 }
 
 // TestComposeIsGrantableWithoutAdmin — the headline of AF-2. A non-admin holding
-// the compose permission may author, which RequireRole("admin") made impossible.
+// the compose permission may author, which a check of the role admin made impossible.
 func TestComposeIsGrantableWithoutAdmin(t *testing.T) {
 	h, _ := composeRBACServer(t)
 

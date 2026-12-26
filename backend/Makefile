@@ -93,7 +93,8 @@ vuln:
 
 # Advisory, not a gate (DD-4): unreachable Go with the test suite counted as
 # roots. Read a symbol before deleting it — build tags and reflection produce
-# false positives. Needs network the first time (module download).
+# false positives. Without -test it also lists what only tests call: the fakes,
+# rowgolden, and five kept on purpose, each saying why (2.7.3). Needs network the first time (module download).
 deadcode:
 	go run golang.org/x/tools/cmd/deadcode@latest -test ./...
 

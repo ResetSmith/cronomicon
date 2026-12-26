@@ -2170,18 +2170,6 @@ func stepKind(s Step) string {
 	return s.Type
 }
 
-// FlattenSteps returns an ordered list of all job names across all arms of the
-// step graph, recursing into nested branches (PP-H8 c — the prior single-level
-// version missed jobs in nested branches).
-func FlattenSteps(steps []Step) []string {
-	nodes := flattenJobNodes(steps)
-	jobs := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		jobs = append(jobs, n.Name)
-	}
-	return jobs
-}
-
 // flattenJobNodes returns pointers to every job NODE in the graph in order,
 // recursing into nested branches and parallel blocks. Pointers index into the
 // passed slice so callers can read/assign per-node fields (e.g. nodeID).

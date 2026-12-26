@@ -92,13 +92,6 @@ func New(opts Options) *Sink {
 	return s
 }
 
-// Path returns the live file path, or "" when the sink is disabled.
-func (s *Sink) Path() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.path
-}
-
 // SetPath re-points the sink, closing any previous file. Empty disables it.
 //
 // Re-setting a path that is already open is a no-op; re-setting one whose open

@@ -3,7 +3,6 @@ import {
   newJobNode,
   newParallelNode,
   newBranchNode,
-  newNode,
   defaultInputKey,
   insertNode,
   appendNode,
@@ -27,7 +26,6 @@ describe("canvasEdit — factories & ids", () => {
     expect(newJobNode("build").name).toBe("build");
     expect(newParallelNode().kind).toBe("parallel");
     expect(newBranchNode().kind).toBe("branch");
-    expect(newNode("branch").kind).toBe("branch");
   });
   it("mints unique ids", () => {
     const ids = [freshId(), freshId(), newJobNode().id, newParallelNode().id];

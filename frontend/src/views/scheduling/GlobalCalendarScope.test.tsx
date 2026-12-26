@@ -4,7 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 
 // Since 2.4.0 (§0a) a calendar is one agency's, and so is the reach of its
 // "global": the scheduler unions a global calendar's days into the skip set of
-// its own agency's entries only (calendar.EvaluateFor). The installation-wide
+// its own agency's entries only (calendar.EvaluateBindings). The installation-wide
 // stop is the change freeze, a global administrator's. The screens said
 // "fleet-wide" and "every schedule"; they say whose.
 

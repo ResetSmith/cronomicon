@@ -1034,14 +1034,6 @@ func IsPausedUID(ctx context.Context, database *sql.DB, source, ownerKind, name,
 	return n > 0
 }
 
-// AtCapacity reports whether the concurrency cap refuses a run of agency (an
-// id) now (2.5.0 C6, runcap.AtProduction). Exported for the same reason as
-// IsPaused: every producer applies it. Since 2.5.0 the claim asks too
-// (runcap.ClaimSQL), so a run that escaped a producer still waits for a slot.
-func AtCapacity(ctx context.Context, database *sql.DB, agency string) bool {
-	return runcap.AtProduction(ctx, database, agency).Reached
-}
-
 // capReason is a capped fire's recorded reason: the installation's cap in the
 // words it has always had, an agency's naming the agency.
 func capReason(v runcap.Verdict) string {
@@ -1745,10 +1737,6 @@ func hasActiveRunForKeyDB(ctx context.Context, database *sql.DB, concKey string)
 
 func (s *Scheduler) hasActiveRunForKey(ctx context.Context, concKey string) (bool, error) {
 	return hasActiveRunForKeyDB(ctx, s.db, concKey)
-}
-
-func maxConcurrentDB(ctx context.Context, database *sql.DB) int {
-	return runcap.Max(ctx, database)
 }
 
 // nullStr converts an empty string to sql.NullString (NULL in DB).

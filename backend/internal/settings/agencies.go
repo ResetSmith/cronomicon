@@ -126,15 +126,6 @@ func NameNewInstallationAgency(ctx context.Context, database *sql.DB) error {
 	return nil
 }
 
-// GlobalAgencyName is the built-in agency's name now (2.5.2 GR): "Global" on
-// an installation from before 2.5.2 that has not renamed it, "Central" on one
-// made by 2.5.2, "Administration" on a new one, or whatever a global
-// administrator called it. agencyid.GlobalName when
-// the catalog cannot be read, as before.
-func GlobalAgencyName(ctx context.Context, database *sql.DB) string {
-	return agencyid.CurrentGlobalName(ctx, database)
-}
-
 // ListAgencies returns the agency catalog ordered by name.
 func ListAgencies(ctx context.Context, database *sql.DB) ([]Agency, error) {
 	rows, err := database.QueryContext(ctx,

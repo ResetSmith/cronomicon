@@ -599,7 +599,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	// been documented on the job row since the spec was written and assigned only
 	// on the DETAIL path, so every list consumer read a promise the list never
 	// kept. Computed through the full Spec (cron, interval, window) rather than
-	// bare cronutil.Next — the projection must not show a phantom fire outside an
+	// the cron expression alone — the projection must not show a phantom fire outside an
 	// entry's window, nor nothing at all for an interval-mode entry.
 	jobOwners := make([]nextRunOwner, 0, len(bases))
 	for _, j := range bases {
@@ -4435,6 +4435,20 @@ func runsEndedWithSQL(n int) string {
 		 WHERE r.queued_reason = '` + runreason.OrchestratorLost + `' AND ` + agencyid.Owner("r.owner_agency") + ` = t.agency`
 }
 
+// runEndedWithWorkflowSQL is the same question asked of one row of runs (2.7.3,
+// GET /runs?endedWithWorkflow=): was it ended only because its workflow was cut
+// off, and does that workflow's own row say so (workflow.StoppedSQL, the same
+// agency's)? It walks up from the run, and only from a run with that reason.
+// It must name exactly the runs runsEndedWithSQL names, or a failure is counted
+// twice or by nothing (TestARunIsCountedOnceWithItsWorkflow).
+var runEndedWithWorkflowSQL = `(COALESCE(runs.queued_reason, '') = '` + runreason.OrchestratorLost + `' AND EXISTS (
+	WITH RECURSIVE up(id) AS (
+		SELECT runs.workflow_run_id
+		UNION
+		SELECT c.parent_workflow_run_id FROM up JOIN workflow_runs c ON c.id = up.id)
+	SELECT 1 FROM up CROSS JOIN workflow_runs ON workflow_runs.id = up.id
+	 WHERE ` + workflow.StoppedSQL + ` AND ` + agencyid.Owner("workflow_runs.agency_id") + ` = ` + agencyid.Owner("runs.owner_agency") + `))`
+
 // runsEndedWith is, for each of these workflow runs, the job runs that were ended
 // only because it was cut off, those of its sub-workflows included (2.7.2
 // P12-5): what the Dashboard's one row for it stands for. Only runs of the
@@ -4596,6 +4610,9 @@ func (s *Server) workflowRunSteps(r *http.Request, children []wfChildRun, contai
 		if n := attempts[cr.nodeID]; n > 1 { // 2.7.3: a retried step
 			seen[cr.nodeID]++
 			steps[i]["attempt"], steps[i]["attempts"] = seen[cr.nodeID], n
+		}
+		if code := runreason.Code(cr.reason); code != "" {
+			steps[i]["detailCode"] = code
 		}
 		if cr.killedBy != "" {
 			steps[i]["stoppedBy"] = cr.killedBy
@@ -4814,6 +4831,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	runnerFilter := q.Get("runnerId")
 	calendarFilter := q.Get("calendar")
 	stoppedFilter := q.Get("stopped")
+	endedWithWorkflow := q.Get("endedWithWorkflow")
 	triggerKindFilter := q.Get("triggerKind")
 	reactedToFilter := q.Get("reactedTo")
 	traceFilter := q.Get("trace")
@@ -4889,6 +4907,13 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		base += " AND killed_by IS NOT NULL"
 	} else if stoppedFilter == "false" {
 		base += " AND killed_by IS NULL"
+	}
+	// 2.7.3: the runs a stopped workflow's own row stands for (its endedRuns).
+	// The Dashboard counts failures without them, however many there are.
+	if endedWithWorkflow == "true" {
+		base += " AND " + runEndedWithWorkflowSQL
+	} else if endedWithWorkflow == "false" {
+		base += " AND NOT " + runEndedWithWorkflowSQL
 	}
 	// RX-17 — "show me everything a reaction caused". trigger_kind is the run's
 	// own provenance, so this is one predicate rather than a join.
@@ -6199,10 +6224,16 @@ func (s *Server) attachActivityRuns(ctx context.Context, items []map[string]any)
 			if summary, _ := it["summary"].(string); why == "" || it["kind"] == "run-start" || strings.Contains(summary, why) {
 				continue
 			}
-			if runreason.IsNote(stored.String) {
+			switch {
+			case runreason.IsNote(stored.String):
 				it["note"] = why
-			} else if it["outcome"] != "success" {
+			case it["outcome"] != "success":
 				it["reason"] = why
+			default:
+				continue
+			}
+			if code := runreason.Code(stored.String); code != "" {
+				it["reasonCode"] = code // 2.7.3: the tooltip
 			}
 		}
 	}

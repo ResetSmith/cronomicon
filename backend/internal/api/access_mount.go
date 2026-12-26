@@ -99,8 +99,8 @@ func permComposeOrManageFreezes(p rolePermissions) bool { return p.Compose || p.
 
 // requirePerm gates a route behind a permission predicate evaluated against the
 // caller's matrix permissions (PP-B1). It chains RequireSession → RequireCSRF →
-// permission check, mirroring requireCompose. Unlike RequireRole (single role),
-// this expresses permissions held by more than one role. RequireCSRF passes GET/HEAD/OPTIONS through, so the same
+// permission check, mirroring requireCompose. It is no check of a role: more
+// than one role may hold a permission. RequireCSRF passes GET/HEAD/OPTIONS through, so the same
 // helper safely gates sensitive reads (Q2) as well as writes.
 //
 // name is the permission's JSON name from rolePermissions — the SAME string

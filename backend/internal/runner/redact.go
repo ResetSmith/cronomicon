@@ -50,10 +50,8 @@ type Redactor struct {
 // redactMask is the replacement text — one constant, owned by redactdict.
 const redactMask = redactdict.Mask
 
-// redactSkip and addRedactionValue are the shared rules (V1.1-9, PP-B4a); see
-// redactdict.Skip / redactdict.AddValue. Kept as package aliases so the
-// per-run builder below and its tests read the same as before AM-4a.
-func redactSkip(v string) bool                           { return redactdict.Skip(v) }
+// addRedactionValue is the shared rule (V1.1-9, PP-B4a); see
+// redactdict.AddValue.
 func addRedactionValue(vals []string, v string) []string { return redactdict.AddValue(vals, v) }
 
 // RunAgencyIDs is the run's owner agency, as NewRedactor takes it (2.5.1
@@ -72,7 +70,7 @@ func RunAgencyIDs(ctx context.Context, db *sql.DB, traceID string) []string {
 }
 
 // NewRedactor builds a Redactor for a run: all stored-secret plaintext values
-// (B6's secrets.RedactionValues, which decrypts via the KEK) plus any MULTI-LINE
+// (B6's secrets.RedactionNamedFor, which decrypts via the KEK) plus any MULTI-LINE
 // env_var value for the run's scope — key material referenced by name, per the
 // type comment. Single-line Variables stay visible in logs (D7). cfg may be nil
 // in tests, in which case stored secrets contribute nothing.

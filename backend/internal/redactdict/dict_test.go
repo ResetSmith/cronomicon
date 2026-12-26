@@ -33,7 +33,7 @@ func TestAddValueContributesEachLineOfAMultiLineValue(t *testing.T) {
 }
 
 func TestRedactLongestFirstAndNilSafe(t *testing.T) {
-	d := New("SECRET", "SECRETLONG")
+	d := fromRaw("SECRET", "SECRETLONG")
 	if got := d.RedactString("x SECRETLONG y"); got != "x "+Mask+" y" {
 		t.Errorf("longest-first: got %q", got)
 	}
@@ -41,10 +41,19 @@ func TestRedactLongestFirstAndNilSafe(t *testing.T) {
 	if got := nilDict.RedactString("SECRET"); got != "SECRET" {
 		t.Errorf("nil dictionary must mask nothing, got %q", got)
 	}
-	if nilDict.Len() != 0 || len(nilDict.Values()) != 0 {
+	if nilDict.Len() != 0 {
 		t.Error("nil dictionary must report empty")
 	}
-	if got := New("tiny", "prod").Len(); got != 0 {
+	if got := fromRaw("tiny", "prod").Len(); got != 0 {
 		t.Errorf("skipped values must not enter: Len = %d", got)
 	}
+}
+
+// fromRaw is a dictionary of raw candidates, each put through AddValue.
+func fromRaw(raw ...string) *Dictionary {
+	var vals []string
+	for _, v := range raw {
+		vals = AddValue(vals, v)
+	}
+	return FromValues(vals)
 }

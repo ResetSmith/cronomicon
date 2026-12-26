@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"testing"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
@@ -92,7 +93,7 @@ func TestGR_ANewInstallationCallsItAdministration(t *testing.T) {
 	if err := settings.NameNewInstallationAgency(ctx, svc.db); err != nil {
 		t.Fatal(err)
 	}
-	if got := settings.GlobalAgencyName(ctx, svc.db); got != "Administration" {
+	if got := agencyid.CurrentGlobalName(ctx, svc.db); got != "Administration" {
 		t.Errorf("a new installation's built-in agency is %q, want Administration", got)
 	}
 	var by string

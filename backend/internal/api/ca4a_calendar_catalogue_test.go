@@ -461,7 +461,7 @@ func TestCA4a_NoRunResolvesACatalogueCalendar(t *testing.T) {
 	if len(set) != 0 {
 		t.Errorf("FIN's runs resolve %v, want none of Central's", set)
 	}
-	if v := calendar.EvaluateFor(set, "ag:FIN", []string{"freeze"}, nil, today); v.Suppressed {
+	if v := calendar.EvaluateBindings(set, "ag:FIN", calendar.Bindings{EntrySkip: []string{"freeze"}}, today); v.Suppressed {
 		t.Errorf("a FIN entry skipping freeze is suppressed by Central's: %+v", v)
 	}
 }

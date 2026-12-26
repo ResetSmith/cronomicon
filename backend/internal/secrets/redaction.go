@@ -156,9 +156,16 @@ const (
 	NamedKey    = "key"
 )
 
-// RedactionNamedFor is RedactionValuesFor with each stored secret's and SSH
-// key's name (2.7.0), for a run's own log: a masked value says which secret it
-// is. nil agencyIDs is every agency's, as RedactionValues is.
+// RedactionNamedFor is the dictionary for ONE run of the given agencies (ids)
+// (2.5.1 SG2.8, SG-18): the stored secrets and SSH keys those agencies and
+// Global own, the installation's encrypted settings, and of the per-agency
+// settings (a repository's token, an agency's own Vault credentials) only
+// those agencies'. A run's log used to be masked with every agency's values,
+// so a run of one agency could test a guess at another's secret by echoing it.
+// The process-wide audit dictionary is RedactionReport's.
+//
+// Each stored secret and SSH key carries its name (2.7.0): a masked value says
+// which secret it is. nil agencyIDs is every agency's, as RedactionReport is.
 //
 // IMPORTANT: never log or persist the returned values (S7).
 func RedactionNamedFor(ctx context.Context, database *sql.DB, cfg *config.Config, agencyIDs []string) ([]NamedValue, error) {
@@ -173,24 +180,6 @@ func RedactionNamedFor(ctx context.Context, database *sql.DB, cfg *config.Config
 	}
 	named, _, err := redactionNamed(ctx, database, cfg, owners)
 	return named, err
-}
-
-// RedactionValuesFor is the dictionary for ONE run of the given agencies (ids)
-// (2.5.1 SG2.8, SG-18): the stored secrets and SSH keys those agencies and
-// Global own, the installation's encrypted settings, and of the per-agency
-// settings (a repository's token, an agency's own Vault credentials) only
-// those agencies'. A run's log used to be masked with every agency's values,
-// so a run of one agency could test a guess at another's secret by echoing it.
-// The process-wide audit dictionary is RedactionReport's, unchanged.
-func RedactionValuesFor(ctx context.Context, database *sql.DB, cfg *config.Config, agencyIDs []string) ([]string, error) {
-	owners := map[string]bool{"global": true}
-	for _, a := range agencyIDs {
-		if a != "" {
-			owners[a] = true
-		}
-	}
-	values, _, err := redactionReport(ctx, database, cfg, owners)
-	return values, err
 }
 
 // settingsRowOwner is the agency a keyed settings row belongs to, or "" for an

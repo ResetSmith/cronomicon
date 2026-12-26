@@ -50,17 +50,17 @@ func TestEnvelopeEncryptRoundTrip(t *testing.T) {
 	}
 	plaintext := []byte("super secret value 🔐")
 
-	ciphertext, nonce, wrappedDEK, err := envelopeEncrypt(kek, plaintext)
+	ciphertext, nonce, wrappedDEK, err := envelopeEncryptAD(kek, plaintext, nil)
 	if err != nil {
-		t.Fatalf("envelopeEncrypt: %v", err)
+		t.Fatalf("envelopeEncryptAD: %v", err)
 	}
 	if len(ciphertext) == 0 || len(nonce) == 0 || len(wrappedDEK) == 0 {
-		t.Fatal("expected non-empty outputs from envelopeEncrypt")
+		t.Fatal("expected non-empty outputs from envelopeEncryptAD")
 	}
 
-	recovered, err := envelopeDecrypt(kek, ciphertext, nonce, wrappedDEK)
+	recovered, err := envelopeDecryptAD(kek, ciphertext, nonce, wrappedDEK, nil)
 	if err != nil {
-		t.Fatalf("envelopeDecrypt: %v", err)
+		t.Fatalf("envelopeDecryptAD: %v", err)
 	}
 	if string(recovered) != string(plaintext) {
 		t.Fatalf("round-trip mismatch: got %q, want %q", recovered, plaintext)
@@ -71,8 +71,8 @@ func TestEnvelopeEncryptProducesUniqueOutputs(t *testing.T) {
 	kek, _ := randomBytes(32)
 	plain := []byte("same value")
 
-	ct1, n1, wd1, _ := envelopeEncrypt(kek, plain)
-	ct2, n2, wd2, _ := envelopeEncrypt(kek, plain)
+	ct1, n1, wd1, _ := envelopeEncryptAD(kek, plain, nil)
+	ct2, n2, wd2, _ := envelopeEncryptAD(kek, plain, nil)
 
 	// Different nonces → different ciphertexts (IND-CPA).
 	if string(n1) == string(n2) {
@@ -86,8 +86,8 @@ func TestEnvelopeEncryptProducesUniqueOutputs(t *testing.T) {
 	}
 
 	// Both should still decrypt to the same plaintext.
-	r1, err1 := envelopeDecrypt(kek, ct1, n1, wd1)
-	r2, err2 := envelopeDecrypt(kek, ct2, n2, wd2)
+	r1, err1 := envelopeDecryptAD(kek, ct1, n1, wd1, nil)
+	r2, err2 := envelopeDecryptAD(kek, ct2, n2, wd2, nil)
 	if err1 != nil || err2 != nil {
 		t.Fatalf("decrypt errors: %v / %v", err1, err2)
 	}
@@ -100,8 +100,8 @@ func TestEnvelopeDecryptWrongKEK(t *testing.T) {
 	kek, _ := randomBytes(32)
 	wrongKEK, _ := randomBytes(32)
 
-	ct, n, wd, _ := envelopeEncrypt(kek, []byte("secret"))
-	_, err := envelopeDecrypt(wrongKEK, ct, n, wd)
+	ct, n, wd, _ := envelopeEncryptAD(kek, []byte("secret"), nil)
+	_, err := envelopeDecryptAD(wrongKEK, ct, n, wd, nil)
 	if err == nil {
 		t.Fatal("expected decryption error with wrong KEK")
 	}
@@ -244,9 +244,9 @@ func TestRedactionValues(t *testing.T) {
 		t.Fatalf("create vault secret: %v", err)
 	}
 
-	got, err := RedactionValues(ctx, pool, cfg)
+	got, _, err := RedactionReport(ctx, pool, cfg)
 	if err != nil {
-		t.Fatalf("RedactionValues: %v", err)
+		t.Fatalf("RedactionReport: %v", err)
 	}
 	if len(got) != 3 {
 		t.Fatalf("expected 3 redaction values (stored only), got %d: %v", len(got), got)
@@ -269,9 +269,9 @@ func TestNoKEKReturnsNilRedactionValues(t *testing.T) {
 	cfg := &config.Config{} // no KEK configured
 	ctx := context.Background()
 
-	got, err := RedactionValues(ctx, pool, cfg)
+	got, _, err := RedactionReport(ctx, pool, cfg)
 	if err != nil {
-		t.Fatalf("RedactionValues should not error when KEK absent, got: %v", err)
+		t.Fatalf("RedactionReport should not error when KEK absent, got: %v", err)
 	}
 	if got != nil {
 		t.Fatalf("expected nil, got %v", got)
@@ -301,9 +301,9 @@ func TestRedactionValuesIncludesSshCredentials(t *testing.T) {
 		t.Fatalf("insert credential: %v", err)
 	}
 
-	vals, err := RedactionValues(ctx, pool, cfg)
+	vals, _, err := RedactionReport(ctx, pool, cfg)
 	if err != nil {
-		t.Fatalf("RedactionValues: %v", err)
+		t.Fatalf("RedactionReport: %v", err)
 	}
 	found := slices.Contains(vals, material)
 	if !found {
@@ -396,11 +396,11 @@ func TestKEKRotation(t *testing.T) {
 		t.Fatalf("reveal new secret: got %q err=%v", gotNew, err)
 	}
 
-	// RedactionValues must surface BOTH (mixed-version table), proving per-row
+	// RedactionReport must surface BOTH (mixed-version table), proving per-row
 	// KEK selection in the redaction path.
-	vals, err := RedactionValues(ctx, pool, cfgV2)
+	vals, _, err := RedactionReport(ctx, pool, cfgV2)
 	if err != nil {
-		t.Fatalf("RedactionValues after rotation: %v", err)
+		t.Fatalf("RedactionReport after rotation: %v", err)
 	}
 	set := map[string]bool{}
 	for _, v := range vals {

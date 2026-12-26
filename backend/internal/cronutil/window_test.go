@@ -18,16 +18,11 @@ func mustTime(t *testing.T, v string) time.Time {
 	return ts
 }
 
-// nextWindowed is the single-fire projection through the one windowed
-// entry point production uses (NextNWindowed, n=1). The exported NextWindowed
-// was deleted in the DD band — nothing outside tests called it — but the four
-// firing claims below are about clampAfter/past, which NextNWindowed shares.
+// nextWindowed is the single-fire projection of a cron expression in a window,
+// by the rule the engine fires by (ParseSpec's specWindow, through NextSpec).
+// Until 2.7.3 these tests held a second copy of that rule which nothing ran.
 func nextWindowed(expr string, after time.Time, loc *time.Location, win *Window) (time.Time, bool) {
-	out := NextNWindowed(expr, after, after.AddDate(10, 0, 0), 1, loc, win)
-	if len(out) == 0 {
-		return time.Time{}, false
-	}
-	return out[0], true
+	return NextSpec(Spec{Cron: expr, Window: win}, after, loc)
 }
 
 // The motivating case: "5pm every 7 days starting Wed 8/5" authored on 8/3.
@@ -68,7 +63,7 @@ func TestNextWindowedPastStartIsInert(t *testing.T) {
 	past := mustTime(t, "2026-08-05T00:00:00Z")
 
 	windowed, ok1 := nextWindowed("0 17 * * *", now, time.UTC, NewWindow(new(past), nil))
-	bare, ok2 := Next("0 17 * * *", now, time.UTC)
+	bare, ok2 := nextWindowed("0 17 * * *", now, time.UTC, nil)
 	if !ok1 || !ok2 {
 		t.Fatal("expected both projections to yield a fire")
 	}
@@ -89,12 +84,12 @@ func TestNextWindowedExpired(t *testing.T) {
 
 // A fire beyond the end bound truncates the sequence rather than being clamped
 // back into range.
-func TestNextNWindowedStopsAtEnd(t *testing.T) {
+func TestNextNSpecWindowStopsAtEnd(t *testing.T) {
 	now := mustTime(t, "2026-08-01T00:00:00Z")
 	end := mustTime(t, "2026-08-04T00:00:00Z")
 	horizon := now.Add(30 * 24 * time.Hour)
 
-	got := NextNWindowed("0 12 * * *", now, horizon, 10, time.UTC, NewWindow(nil, new(end)))
+	got := NextNSpec(Spec{Cron: "0 12 * * *", Window: NewWindow(nil, new(end))}, now, horizon, 10, time.UTC)
 	// Daily noon fires on the 1st, 2nd, 3rd; the 4th's noon is past the bound.
 	if len(got) != 3 {
 		t.Fatalf("got %d fires (%v), want 3 bounded by end", len(got), got)
@@ -107,13 +102,13 @@ func TestNextNWindowedStopsAtEnd(t *testing.T) {
 }
 
 // Both bounds together: nothing before the start, nothing after the end.
-func TestNextNWindowedBothBounds(t *testing.T) {
+func TestNextNSpecWindowBothBounds(t *testing.T) {
 	now := mustTime(t, "2026-08-01T00:00:00Z")
 	start := mustTime(t, "2026-08-05T00:00:00Z")
 	end := mustTime(t, "2026-08-08T00:00:00Z")
 	horizon := now.Add(60 * 24 * time.Hour)
 
-	got := NextNWindowed("0 12 * * *", now, horizon, 20, time.UTC, NewWindow(new(start), new(end)))
+	got := NextNSpec(Spec{Cron: "0 12 * * *", Window: NewWindow(new(start), new(end))}, now, horizon, 20, time.UTC)
 	if len(got) == 0 {
 		t.Fatal("expected fires inside the window")
 	}
@@ -124,15 +119,17 @@ func TestNextNWindowedBothBounds(t *testing.T) {
 	}
 }
 
-// A nil window must behave exactly like the unbounded helpers — this is what
-// keeps every pre-existing schedule on its original code path.
+// No window and a window with no bounds are the same thing: every match, from
+// the first one on.
 func TestNilWindowMatchesUnbounded(t *testing.T) {
 	now := mustTime(t, "2026-08-03T12:00:00Z")
 	horizon := now.Add(7 * 24 * time.Hour)
 
-	if got, want := NextNWindowed("0 7 * * *", now, horizon, 5, time.UTC, nil),
-		NextN("0 7 * * *", now, horizon, 5, time.UTC); len(got) != len(want) {
-		t.Fatalf("nil window yielded %d fires, unbounded yielded %d", len(got), len(want))
+	for _, win := range []*Window{nil, {}} {
+		got := NextNSpec(Spec{Cron: "0 7 * * *", Window: win}, now, horizon, 5, time.UTC)
+		if len(got) != 5 || !got[0].Equal(mustTime(t, "2026-08-04T07:00:00Z")) || !got[4].Equal(mustTime(t, "2026-08-08T07:00:00Z")) {
+			t.Fatalf("window %v yielded %v, want five daily fires from 08-04", win, got)
+		}
 	}
 }
 

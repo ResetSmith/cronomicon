@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"errors"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"io"
 	"log/slog"
 	"net"
@@ -464,12 +465,12 @@ func TestSSHExecutorEndToEnd(t *testing.T) {
 
 func TestSupportedRunType(t *testing.T) {
 	for _, rt := range []string{"bash", "perl", "powershell", "python"} {
-		if !SupportedRunType(rt) {
+		if !execspec.SupportedRunType(rt) {
 			t.Errorf("%s should be SSH-supported", rt)
 		}
 	}
 	for _, rt := range []string{"ansible", "terraform"} {
-		if SupportedRunType(rt) {
+		if execspec.SupportedRunType(rt) {
 			t.Errorf("%s should NOT be SSH-supported in v1", rt)
 		}
 	}

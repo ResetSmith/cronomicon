@@ -265,7 +265,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
               <span style={{ color: c.textSec, fontSize: c.fontXs, marginLeft: "auto", flexShrink: 0 }}>{fmtDuration(step.durationMs)}</span>
             </div>
             {step.detail && (
-              <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, paddingLeft: 16, fontFamily: c.mono }}>{step.detail}</div>
+              <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, paddingLeft: 16, fontFamily: c.mono }}><Reason stored={step.detailCode ?? step.detail} text={step.detail} /></div>
             )}
           </div>
         ) : (
@@ -310,7 +310,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
                 )}
               </span>
             </div>
-            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>{step.detail}</div>}
+            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}><Reason stored={step.detailCode ?? step.detail} text={step.detail} /></div>}
             {step.stoppedBy && (
               <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>
                 Stopped by {actorLabel(step.stoppedBy)}

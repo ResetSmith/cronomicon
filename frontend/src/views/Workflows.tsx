@@ -440,7 +440,7 @@ export function Workflows() {
     setActionError(null);
     const { error: err } = await api.POST("/workflows/{workflowId}/trigger", {
       params: { path: { workflowId: laterFor.id }, header: csrfHeader },
-      body: { runAt: d.toISOString() } as never,
+      body: { runAt: d.toISOString() },
     });
     setBusyId(null);
     if (err) {

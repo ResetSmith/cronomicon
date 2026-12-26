@@ -64,24 +64,11 @@ func TestMalformedPathsAreRefusedNotRepaired(t *testing.T) {
 		if ok, err := Under(ref, "secret/data/tax"); err == nil || !errors.Is(err, ErrInvalid) || ok {
 			t.Errorf("Under(%q) = %v, %v; want an ErrInvalid refusal", ref, ok, err)
 		}
-		if ok, err := Allowed(ref, []string{"secret/data/tax"}); err == nil || ok {
-			t.Errorf("Allowed(%q) = %v, %v; want a refusal", ref, ok, err)
-		}
 	}
-	// A malformed PREFIX is an error for Under, and matches nothing for Allowed
-	// without spoiling the agency's other prefixes.
+	// A malformed PREFIX is an error too; secretstore.Allowed skips one, without
+	// spoiling the agency's others (secretstore's TestProviderTable).
 	if _, err := Under("secret/data/tax/db", "secret/data/../data/tax"); err == nil {
 		t.Error("a prefix with .. was accepted")
-	}
-	ok, err := Allowed("secret/data/tax/db", []string{"secret//broken", "secret/data/tax"})
-	if err != nil || !ok {
-		t.Errorf("a malformed stored prefix spoiled a good one: %v, %v", ok, err)
-	}
-	if ok, err := Allowed("secret/data/tax/db", []string{"secret//broken"}); err != nil || ok {
-		t.Errorf("a malformed stored prefix matched: %v, %v", ok, err)
-	}
-	if ok, _ := Allowed("secret/data/tax/db", nil); ok {
-		t.Error("a path was allowed with no prefixes at all")
 	}
 }
 

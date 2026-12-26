@@ -733,11 +733,15 @@ func TestScopeCoverage(t *testing.T) {
 	}
 	missing := func() int {
 		t.Helper()
-		n, total, err := hostkeys.Missing(context.Background(), f.svc.db, scopeOwnerForTest(t, f.svc.db, "dmz"), "dmz", f.id)
-		if err != nil || total != 3 {
-			t.Fatalf("Missing: %d of %d (%v)", n, total, err)
+		var c scopeCoverage
+		_ = json.Unmarshal(f.do(f.svc.HandleScopeHostKeyCoverage, http.MethodGet, "/x", "", "scopeId", scopeID).Body.Bytes(), &c)
+		for _, r := range c.Runners {
+			if r.RunnerID == f.id && len(c.Hosts) == 3 {
+				return r.Missing
+			}
 		}
-		return n
+		t.Fatalf("the coverage lists %d hosts and not this runner: %+v", len(c.Hosts), c.Runners)
+		return 0
 	}
 	// Approved but not yet sent: on its way, so not counted as missing.
 	if n := missing(); n != 2 {
@@ -804,9 +808,6 @@ func TestScopeCoverage(t *testing.T) {
 				t.Errorf("a deregistered bound runner should trust nothing here: %+v", r)
 			}
 		}
-	}
-	if missing, total, err := hostkeys.Missing(context.Background(), f.svc.db, scopeOwnerForTest(t, f.svc.db, "dmz"), "dmz", f.id); err != nil || missing != 1 || total != 3 {
-		t.Fatalf("Missing = %d of %d (%v); want 1 of 3", missing, total, err)
 	}
 }
 

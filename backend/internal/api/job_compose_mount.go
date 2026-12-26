@@ -47,7 +47,7 @@ func (s *Server) mountJobCompose(mux *http.ServeMux) {
 
 // requireCompose gates the in-app authoring (A11 Compose) endpoints for the two
 // surfaces whose objects CAN be agency-bound: jobs and workflows (AF-2,
-// the af2-compose-permission plan). It was RequireRole("admin") from v20
+// the af2-compose-permission plan). It was a check of the role admin from v20
 // (decision Q-5) until AF-1 built the missing half — every job now states its
 // agency, so "may this actor author HERE" is finally answerable and the verb can be
 // data like the other permissions.

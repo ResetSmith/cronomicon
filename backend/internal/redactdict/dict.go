@@ -151,17 +151,6 @@ type Dictionary struct {
 	names [][]string
 }
 
-// New builds a Dictionary from raw candidate values, applying AddValue to each
-// and ordering longest-first so greedy replacement masks superstrings before
-// substrings.
-func New(raw ...string) *Dictionary {
-	var vals []string
-	for _, v := range raw {
-		vals = AddValue(vals, v)
-	}
-	return FromValues(vals)
-}
-
 // FromValues wraps values that have ALREADY been through AddValue (a caller
 // composing a base set with per-run extras). It sorts; it does not filter.
 func FromValues(vals []string) *Dictionary {
@@ -251,17 +240,6 @@ func (d *Dictionary) Len() int {
 		return 0
 	}
 	return len(d.values)
-}
-
-// Values returns a copy of the ordered values, for composing a per-run
-// dictionary on top. Never log them (S7).
-func (d *Dictionary) Values() []string {
-	if d == nil {
-		return nil
-	}
-	out := make([]string, len(d.values))
-	copy(out, d.values)
-	return out
 }
 
 // span is one stretch of the ORIGINAL text to mask, and the values found in it.

@@ -47,6 +47,14 @@ func TestWords(t *testing.T) {
 	if Differs("Skipped: x") != "" || Differs("runner_lost") == "" {
 		t.Error("Differs: words for a code, nothing for a sentence")
 	}
+	for stored, want := range map[string]string{
+		"runner_lost": "runner_lost", "host_key_unverified: web-1": "host_key_unverified: web-1", "some_new_code": "some_new_code",
+		"": "", "importer": "", "load_customers: importer did not start: x": "", untakenArmBefore272: "",
+	} {
+		if got := Code(stored); got != want {
+			t.Errorf("Code(%q) = %q, want %q", stored, got, want)
+		}
+	}
 	if !IsNote("log_not_redactable") || IsNote("runner_lost") {
 		t.Error("IsNote")
 	}

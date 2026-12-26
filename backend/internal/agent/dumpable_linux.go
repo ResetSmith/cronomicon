@@ -4,11 +4,8 @@ package agent
 
 import "syscall"
 
-// prctl(2) options (linux/prctl.h).
-const (
-	prGetDumpable = 3
-	prSetDumpable = 4
-)
+// prSetDumpable is prctl(2)'s PR_SET_DUMPABLE (linux/prctl.h).
+const prSetDumpable = 4
 
 // MakeUndumpable marks the agent's process not dumpable (RK-16): the kernel
 // then writes no core of it, and /proc/<pid>/environ, maps and mem belong to
@@ -22,13 +19,4 @@ func MakeUndumpable() error {
 		return e
 	}
 	return nil
-}
-
-// dumpable reads the flag back (for the test).
-func dumpable() (int, error) {
-	r, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, prGetDumpable, 0, 0)
-	if e != 0 {
-		return 0, e
-	}
-	return int(r), nil
 }

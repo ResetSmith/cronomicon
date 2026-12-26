@@ -17,7 +17,6 @@ func resetGlobals(t *testing.T) {
 	t.Cleanup(func() {
 		auditlog.SetRedactor(nil)
 		secrets.SetRedactionChangeHook(nil)
-		std.Store(nil)
 	})
 }
 

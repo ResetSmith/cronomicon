@@ -114,22 +114,3 @@ func Under(ref, prefix string) (bool, error) {
 	}
 	return true, nil
 }
-
-// Allowed reports whether a reference lies inside ANY of the prefixes. A
-// malformed reference is an error. A malformed stored prefix is skipped: it
-// can match nothing, and must not make every path of its agency unusable.
-func Allowed(ref string, prefixes []string) (bool, error) {
-	path, _ := Split(ref)
-	if strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
-		return false, fmt.Errorf("%w: %q must not begin or end with a slash", ErrInvalid, path)
-	}
-	if _, err := Segments(path); err != nil {
-		return false, err
-	}
-	for _, p := range prefixes {
-		if ok, err := Under(ref, p); err == nil && ok {
-			return true, nil
-		}
-	}
-	return false, nil
-}

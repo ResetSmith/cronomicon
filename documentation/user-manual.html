@@ -3155,10 +3155,12 @@
                     here.) Top to bottom:</p>
                 <ul>
                     <li><strong>The status strip</strong> &mdash; how many items need attention and how many nobody has
-                        acknowledged yet, with the day's failed and warned runs. It takes you to Needs attention;
+                        acknowledged yet, with the day's failed and warned runs and stopped workflows. Since 2.7.3
+                        a run that ended only because its workflow was cut off is counted once, with the workflow.
+                        It takes you to Needs attention;
                         dismissed, it stays away until the numbers change.</li>
                     <li><strong>The tiles</strong> &mdash; Failed (24h), Running now, Active schedules, Total jobs and
-                        Agencies, summed over every agency. Failed (24h) takes you to Needs attention; the others open
+                        Agencies, summed over every agency. Failed (24h) counts every failed run, and takes you to Needs attention; the others open
                         nothing, as there is no History across agencies to open.</li>
                     <li><strong>The Score</strong> across every agency, each run with its agency.</li>
                     <li><strong>Needs attention</strong> &mdash; across agencies: jobs and workflows whose last run

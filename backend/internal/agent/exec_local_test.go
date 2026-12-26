@@ -1215,3 +1215,10 @@ func TestALocalInventoryJumpIsKept(t *testing.T) {
 		t.Fatalf("hosts %+v, %v; want h1 kept with its jump", hosts, err)
 	}
 }
+
+// runLocalToolchain is runLocalToolchainReason for a run with no certificate,
+// where the test asks for the exit code alone.
+func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) int {
+	code, _ := runLocalToolchainReason(ctx, m, cfg, nil, emit)
+	return code
+}

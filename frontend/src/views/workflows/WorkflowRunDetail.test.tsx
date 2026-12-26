@@ -52,8 +52,8 @@ describe("WorkflowRunDetail", () => {
   });
 
   it("says nothing more of a step that ran and failed, and says why its run ended", async () => {
-    show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "its runner stopped answering, restarted or was removed while the job was running" })] });
-    expect(await screen.findByText("its runner stopped answering, restarted or was removed while the job was running")).toBeTruthy();
+    show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "its runner stopped answering, restarted or was removed while the job was running", detailCode: "runner_lost" })] });
+    expect((await screen.findByText("its runner stopped answering, restarted or was removed while the job was running")).title).toBe("runner_lost"); // 2.7.3: the code
     expect(screen.queryByText(/Why it failed/)).toBeNull();
   });
 

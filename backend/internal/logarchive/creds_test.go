@@ -1,21 +1,14 @@
-package backup
+package logarchive
 
 import (
 	"strings"
 	"testing"
-
-	"github.com/ResetSmith/cronomicon/internal/config"
 )
 
-// TestResolveS3Creds_Static verifies that when both the access key and secret
-// key are configured, resolveS3Creds picks static V4 credentials. (V1.1-11)
-func TestResolveS3Creds_Static(t *testing.T) {
-	cfg := &config.Config{
-		BackupS3AccessKey: "AKIAEXAMPLE",
-		BackupS3SecretKey: "secretexample",
-	}
-
-	creds, mode := resolveS3Creds(cfg)
+// TestResolveCreds_Static verifies that when both the access key and secret
+// key are configured, ResolveCreds picks static V4 credentials. (V1.1-11)
+func TestResolveCreds_Static(t *testing.T) {
+	creds, mode := ResolveCreds("AKIAEXAMPLE", "secretexample")
 	if creds == nil {
 		t.Fatal("expected non-nil credentials")
 	}
@@ -24,11 +17,11 @@ func TestResolveS3Creds_Static(t *testing.T) {
 	}
 }
 
-// TestResolveS3Creds_AmbientWhenMissing verifies that when either key is
-// missing, resolveS3Creds falls back to the ambient AWS credential chain. The
+// TestResolveCreds_AmbientWhenMissing verifies that when either key is
+// missing, ResolveCreds falls back to the ambient AWS credential chain. The
 // test stays offline: it only asserts the selection branch and that the
 // credentials object is non-nil — it never calls AWS/IMDS. (V1.1-11)
-func TestResolveS3Creds_AmbientWhenMissing(t *testing.T) {
+func TestResolveCreds_AmbientWhenMissing(t *testing.T) {
 	cases := []struct {
 		name      string
 		accessKey string
@@ -41,12 +34,7 @@ func TestResolveS3Creds_AmbientWhenMissing(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{
-				BackupS3AccessKey: tc.accessKey,
-				BackupS3SecretKey: tc.secretKey,
-			}
-
-			creds, mode := resolveS3Creds(cfg)
+			creds, mode := ResolveCreds(tc.accessKey, tc.secretKey)
 			if creds == nil {
 				t.Fatal("expected non-nil credentials")
 			}

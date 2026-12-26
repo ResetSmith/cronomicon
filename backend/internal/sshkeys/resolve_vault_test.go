@@ -42,7 +42,7 @@ func seedVaultCred(t *testing.T, pool *sql.DB, label, vaultRef string) string {
 
 // TestResolveVaultSourceCredential (P2.4): a vault-source SSH credential resolves
 // its private key live through the configured Vault client — as raw material
-// (ResolveMaterialByName, the runner key-delivery path) and as a parsed signer
+// (ResolveMaterialByID, the runner key-delivery path) and as a parsed signer
 // (ResolveSigner, the SSH-executor connection path).
 func TestResolveVaultSourceCredential(t *testing.T) {
 	svc, pool := newTestService(t)
@@ -56,9 +56,9 @@ func TestResolveVaultSourceCredential(t *testing.T) {
 	seedVaultCred(t, pool, "vault_deploy", ref)
 
 	// Raw material (runner path): fetched verbatim from Vault.
-	got, found, err := ResolveMaterialByName(ctx, pool, cfg, vault, "vault_deploy")
+	got, found, err := ResolveMaterialByID(ctx, pool, cfg, vault, mustCredID(t, pool, "vault_deploy"))
 	if err != nil || !found {
-		t.Fatalf("ResolveMaterialByName vault: found=%v err=%v", found, err)
+		t.Fatalf("ResolveMaterialByID vault: found=%v err=%v", found, err)
 	}
 	if got != material {
 		t.Fatalf("vault material mismatch")
@@ -83,11 +83,11 @@ func TestResolveVaultSourceFailsClosed(t *testing.T) {
 	cfg := testCfg()
 	seedVaultCred(t, pool, "vault_deploy", "secret/data/ssh/deploy#private_key")
 
-	if _, _, err := ResolveMaterialByName(ctx, pool, cfg, nil, "vault_deploy"); err == nil {
+	if _, _, err := ResolveMaterialByID(ctx, pool, cfg, nil, mustCredID(t, pool, "vault_deploy")); err == nil {
 		t.Fatal("expected fail-closed error with no Vault client")
 	}
 	// A reachable-but-empty ref also fails closed rather than returning "".
-	if _, _, err := ResolveMaterialByName(ctx, pool, cfg, fakeVault{}, "vault_deploy"); err == nil {
+	if _, _, err := ResolveMaterialByID(ctx, pool, cfg, fakeVault{}, mustCredID(t, pool, "vault_deploy")); err == nil {
 		t.Fatal("expected error when Vault has no value at the ref")
 	}
 }

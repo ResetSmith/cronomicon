@@ -46,25 +46,25 @@ func TestFallbackEquivalence(t *testing.T) {
 	}
 }
 
-func TestNext(t *testing.T) {
+func TestNextSpec(t *testing.T) {
 	base := time.Date(2026, 1, 1, 10, 15, 0, 0, time.Local)
-	next, ok := cronutil.Next("0 * * * *", base, time.Local) // top of every hour
+	next, ok := cronutil.NextSpec(cronutil.Spec{Cron: "0 * * * *"}, base, time.Local) // top of every hour
 	if !ok {
 		t.Fatal("expected ok for valid expr")
 	}
 	want := time.Date(2026, 1, 1, 11, 0, 0, 0, time.Local)
 	if !next.Equal(want) {
-		t.Errorf("Next = %v, want %v", next, want)
+		t.Errorf("NextSpec = %v, want %v", next, want)
 	}
-	if _, ok := cronutil.Next("bogus", base, time.Local); ok {
+	if _, ok := cronutil.NextSpec(cronutil.Spec{Cron: "bogus"}, base, time.Local); ok {
 		t.Error("expected ok=false for invalid expr")
 	}
 }
 
-// TestNextHonorsLocation proves the evaluation zone is honored: "2 a.m. daily"
+// TestNextSpecHonorsLocation proves the evaluation zone is honored: "2 a.m. daily"
 // resolves to a different absolute UTC instant under America/New_York vs UTC —
 // the whole point of the app-zone change (timezone-update §8).
-func TestNextHonorsLocation(t *testing.T) {
+func TestNextSpecHonorsLocation(t *testing.T) {
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatalf("load America/New_York: %v", err)
@@ -72,11 +72,11 @@ func TestNextHonorsLocation(t *testing.T) {
 	// A fixed UTC instant just after midnight UTC on a winter day (EST = UTC-5).
 	base := time.Date(2026, 1, 15, 0, 30, 0, 0, time.UTC)
 
-	gotUTC, ok := cronutil.Next("0 2 * * *", base, time.UTC)
+	gotUTC, ok := cronutil.NextSpec(cronutil.Spec{Cron: "0 2 * * *"}, base, time.UTC)
 	if !ok {
 		t.Fatal("expected ok (UTC)")
 	}
-	gotNY, ok := cronutil.Next("0 2 * * *", base, ny)
+	gotNY, ok := cronutil.NextSpec(cronutil.Spec{Cron: "0 2 * * *"}, base, ny)
 	if !ok {
 		t.Fatal("expected ok (NY)")
 	}
@@ -94,29 +94,29 @@ func TestNextHonorsLocation(t *testing.T) {
 	}
 }
 
-func TestNextN(t *testing.T) {
+func TestNextNSpec(t *testing.T) {
 	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local)
 
 	// Horizon bounds the result: hourly, horizon 2h30m → 11:00 and 12:00 only.
-	got := cronutil.NextN("0 * * * *", base, base.Add(150*time.Minute), 10, time.Local)
+	got := cronutil.NextNSpec(cronutil.Spec{Cron: "0 * * * *"}, base, base.Add(150*time.Minute), 10, time.Local)
 	if len(got) != 2 {
-		t.Fatalf("horizon-bounded NextN = %d times, want 2 (%v)", len(got), got)
+		t.Fatalf("horizon-bounded NextNSpec = %d times, want 2 (%v)", len(got), got)
 	}
 
 	// n caps the result when the horizon is far, and times are soonest-first.
-	got = cronutil.NextN("0 * * * *", base, base.Add(72*time.Hour), 3, time.Local)
+	got = cronutil.NextNSpec(cronutil.Spec{Cron: "0 * * * *"}, base, base.Add(72*time.Hour), 3, time.Local)
 	if len(got) != 3 {
-		t.Fatalf("n-capped NextN = %d, want 3", len(got))
+		t.Fatalf("n-capped NextNSpec = %d, want 3", len(got))
 	}
 	if !got[0].Before(got[1]) || !got[1].Before(got[2]) {
-		t.Errorf("NextN not ascending: %v", got)
+		t.Errorf("NextNSpec not ascending: %v", got)
 	}
 
 	// Invalid expression or non-positive n yields nil.
-	if cronutil.NextN("bogus", base, base.Add(time.Hour), 5, time.Local) != nil {
+	if cronutil.NextNSpec(cronutil.Spec{Cron: "bogus"}, base, base.Add(time.Hour), 5, time.Local) != nil {
 		t.Error("expected nil for invalid expr")
 	}
-	if cronutil.NextN("0 * * * *", base, base.Add(time.Hour), 0, time.Local) != nil {
+	if cronutil.NextNSpec(cronutil.Spec{Cron: "0 * * * *"}, base, base.Add(time.Hour), 0, time.Local) != nil {
 		t.Error("expected nil for n=0")
 	}
 }

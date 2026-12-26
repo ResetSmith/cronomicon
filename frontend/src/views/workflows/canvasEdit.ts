@@ -8,7 +8,7 @@
 // sequence's steps, or a branch arm (pass/fail). Inserts/moves are addressed by
 // (containerId, which); removes/updates/moves by node id (unique across the tree).
 
-import { type CanvasNode, type CanvasKind } from "./canvasModel";
+import { type CanvasNode } from "./canvasModel";
 
 export type LaneWhich = "root" | "jobs" | "steps" | "pass" | "fail";
 export interface LaneRef {
@@ -49,17 +49,6 @@ export function newBranchNode(): CanvasNode {
     pass: [],
     fail: [],
   };
-}
-export function newNode(kind: CanvasKind): CanvasNode {
-  return kind === "parallel"
-    ? newParallelNode()
-    : kind === "branch"
-      ? newBranchNode()
-      : kind === "sequence"
-        ? newSequenceNode()
-        : kind === "workflow"
-          ? newWorkflowNode()
-          : newJobNode();
 }
 
 // ── Internal lookups ─────────────────────────────────────────────────────────────────

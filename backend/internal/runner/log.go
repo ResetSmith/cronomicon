@@ -442,7 +442,7 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// runInjectionRedaction re-resolves the run's declared secret/variable bindings so
+// runInjectionNamed re-resolves the run's declared secret/variable bindings so
 // the ingest redactor masks whatever dispatch actually injected (P1.5). It returns
 // the extra sensitive values to add to the redaction dictionary and whether the run
 // injects ANY secret. Post-M5 the caller drives its fail-closed decision from the
@@ -450,8 +450,8 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 // enumeration; the returned values here are used only to (best-effort) seed the
 // redactor with the CURRENT values, and injectsSecret remains for unit coverage.
 //
-// For a STORED secret this is belt-and-suspenders — secrets.RedactionValues already
-// puts every stored secret in the global dictionary. It EARNS its keep for values
+// For a STORED secret this is belt-and-suspenders — secrets.RedactionNamedFor already
+// puts every stored secret of the run's agencies in the dictionary. It EARNS its keep for values
 // the global dictionary does NOT contain: vault-source secret values (Phase 2, by
 // construction) and, once delivered, key material. Variable values are log-safe (D7)
 // and are deliberately excluded (they are not in resolved.Redact).
@@ -467,16 +467,11 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 //     binding kinds, so a var-only run stays lenient while a secret-bearing run
 //     fails closed (e.g. a Vault outage or a secret deleted mid-run).
 //
-// Injection off ⇒ (nil,false,nil). D8: key MATERIAL is resolved and its bytes enter
+// Injection off ⇒ (nil,nil,false,nil). D8: key MATERIAL is resolved and its bytes enter
 // resolved.Redact so the ingest redactor masks a delivered key echoed in output.
-func (s *Service) runInjectionRedaction(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (redact []string, injectsSecret bool, err error) {
-	redact, _, injectsSecret, err = s.runInjectionNamed(ctx, runID, jobName, jobSource, scriptRef, scope)
-	return redact, injectsSecret, err
-}
-
-// runInjectionNamed is runInjectionRedaction with the name of each value
-// (2.7.0; runref.Resolved.RedactNames), for the ingest redactor to mask it
-// under. names is nil whenever redact is.
+//
+// names is the name of each value (2.7.0; runref.Resolved.RedactNames), for the
+// ingest redactor to mask it under; nil whenever redact is.
 func (s *Service) runInjectionNamed(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (redact []string, names []secrets.NamedValue, injectsSecret bool, err error) {
 	if !s.cfg.SecretsInjectionEnabled {
 		return nil, nil, false, nil
