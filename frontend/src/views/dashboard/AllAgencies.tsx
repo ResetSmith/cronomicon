@@ -339,6 +339,7 @@ function AllAgenciesStrip({
   warned,
   stopped,
   agencies,
+  asOf,
   onShow,
 }: {
   total: number;
@@ -347,6 +348,8 @@ function AllAgenciesStrip({
   warned: number;
   stopped: number;
   agencies: number;
+  /** Set when the page is no longer answered: when what it holds was read (2.7.3). */
+  asOf?: string;
   onShow: () => void;
 }) {
   const situation = `${total}/${unacked}/${failed}/${warned}/${stopped}`;
@@ -363,6 +366,14 @@ function AllAgenciesStrip({
     background: c.panel,
     fontSize: c.fontBody,
   };
+  if (total === 0 && asOf) {
+    return (
+      <div aria-label="Status" style={shell}>
+        <span style={{ fontWeight: 600, color: c.text }}>Could not check what needs attention.</span>
+        <span style={{ fontSize: c.fontSm, color: c.textSec }}>Nothing did at {when(asOf)}. This page keeps trying.</span>
+      </div>
+    );
+  }
   if (total === 0) {
     return (
       <div aria-label="Status" style={shell}>
@@ -384,6 +395,7 @@ function AllAgenciesStrip({
           {total} item{byCount(total, "", "s")} need{byCount(total, "s", "")} attention, {unacked} not yet acknowledged.
         </span>
         {parts.length > 0 && <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>}
+        {asOf && <span style={{ fontSize: c.fontSm, color: c.textSec }}>Could not check since {when(asOf)}.</span>}
       </button>
       <button
         onClick={() => setDismissed(situation)}
@@ -462,6 +474,7 @@ export function AllAgenciesDashboard() {
         warned={warned24h}
         stopped={sum((a) => a.stoppedWorkflows24h ?? 0)}
         agencies={data.agencies.length}
+        asOf={q.stale ? data.generatedAt : undefined}
         onShow={showAttention}
       />
 
@@ -495,6 +508,7 @@ export function AllAgenciesDashboard() {
       <div ref={attentionRef}>
         <NeedsAttention
           data={data}
+          stale={q.stale}
           shown={shown}
           ackedCount={ackedCount}
           unackedOnly={unackedOnly}
@@ -609,6 +623,7 @@ export function AllAgenciesDashboard() {
 /** Needs attention (OP-20, OP-22): what needs a person, with who to call and who has it in hand. */
 function NeedsAttention({
   data,
+  stale,
   shown,
   ackedCount,
   unackedOnly,
@@ -622,6 +637,8 @@ function NeedsAttention({
   link,
 }: {
   data: OverviewData;
+  /** The page is no longer answered (useGet): an empty list is not a claim. */
+  stale: boolean;
   shown: AttentionItem[];
   ackedCount: number;
   unackedOnly: boolean;
@@ -652,7 +669,7 @@ function NeedsAttention({
     >
       {shown.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
-          {data.attention.length === 0 ? "Nothing needs attention." : "Everything listed is acknowledged."}
+          {data.attention.length === 0 ? (stale ? `Nothing did at ${when(data.generatedAt)}; it could not be checked since.` : "Nothing needs attention.") : "Everything listed is acknowledged."}
         </div>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse" }}>

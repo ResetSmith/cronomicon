@@ -82,7 +82,7 @@ func countingPool(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("open counting db: %v", err)
 	}
-	t.Cleanup(func() { pool.Close() })
+	t.Cleanup(func() { ClosePool(t, pool) })
 	pool.SetMaxOpenConns(1) // funnel every query through one counted connection
 	if err := db.Migrate(pool); err != nil {
 		t.Fatalf("migrate: %v", err)

@@ -59,7 +59,7 @@ func ds5ComposerSeedPool(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pool.Close() })
+	t.Cleanup(func() { ClosePool(t, pool) })
 	if err := db.Migrate(pool); err != nil {
 		t.Fatal(err)
 	}
