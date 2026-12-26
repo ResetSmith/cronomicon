@@ -135,16 +135,19 @@ describe("useGet — stale after two missed polls", () => {
     }
   });
 
-  it("when the server takes the requests and answers none", async () => {
+  it.each([
+    [4000, 28_000, 32_000],
+    [30_000, 30_000, 60_000], // All agencies: at its second tick, not by chance its third
+  ])("when the server takes the requests and answers none, asked every %i ms", async (every, before, after) => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     try {
       const { fetcher, pending } = manualFetcher();
-      const { result } = renderHook(() => useGet<string>(fetcher, [], 4000));
+      const { result } = renderHook(() => useGet<string>(fetcher, [], every));
       await act(async () => pending[0].resolve({ data: "v1" }));
       const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-      await wait(28_000);
+      await wait(before);
       expect(result.current.stale).toBe(false); // slow, so far
-      await wait(12_000);
+      await wait(after - before);
       expect(result.current).toMatchObject({ stale: true, data: "v1" });
       await act(async () => pending[pending.length - 1].resolve({ data: "v2" }));
       expect(result.current).toMatchObject({ stale: false, data: "v2" });

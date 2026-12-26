@@ -25,7 +25,9 @@ import { clearChoice, readChoice, readJSONChoice, writeChoice, writeJSONChoice }
 // while the request runs (no loading toggle; `refreshing` is its own flag for
 // the button's spinner) and SURFACES a failure as `error`, keeping the stale
 // data visible beneath it rather than blanking the panel.
-const HUNG_MS = 30_000;
+// Under the slowest poll that reads `stale` (30 s): at its second tick the first
+// request has waited one interval, give or take a millisecond.
+const HUNG_MS = 25_000;
 
 export function useGet<T>(
   fetcher: () => Promise<{ data?: unknown; error?: unknown }>,
