@@ -180,8 +180,8 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Jobs and workflows, and how many are paused (disabled, or a pause recorded).
-	count := func(q string, add func(a *overviewAgency, n, paused int)) error {
-		rows, err := s.db.QueryContext(ctx, q)
+	count := func(q string, add func(a *overviewAgency, n, paused int), args ...any) error {
+		rows, err := s.db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return err
 		}
@@ -248,8 +248,8 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	// The workflows that failed with no failed job to speak for them, by when
 	// they ended (GET /workflow-runs?ownFailure=true&endedFrom=).
 	if err := count(`SELECT `+agencyid.Owner("agency_id")+`, COUNT(*), 0
-		  FROM workflow_runs WHERE completed_at >= '`+since+`' AND `+workflow.StoppedSQL+` GROUP BY 1`,
-		func(a *overviewAgency, n, _ int) { a.StoppedWorkflows24h += n }); err != nil {
+		  FROM workflow_runs WHERE completed_at >= ? AND `+workflow.StoppedSQL+` GROUP BY 1`,
+		func(a *overviewAgency, n, _ int) { a.StoppedWorkflows24h += n }, since); err != nil {
 		fail(err)
 		return
 	}

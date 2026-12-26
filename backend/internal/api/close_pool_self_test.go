@@ -20,8 +20,8 @@ func TestClosePoolWaitsForAConnectionInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	const held = 50 * time.Millisecond
-	time.AfterFunc(held, func() { _ = tx.Rollback() })
 	start := time.Now()
+	time.AfterFunc(held, func() { _ = tx.Rollback() })
 	ClosePool(t, pool)
 	if took := time.Since(start); took < held {
 		t.Errorf("returned after %v with the transaction still open", took)

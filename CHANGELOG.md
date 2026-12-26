@@ -13,6 +13,72 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.7.3] - Unreleased
+
+A workflow's page shows how each step really ended, who stopped it, and which
+workflow a sub-workflow's run was part of; a stop is final, so a stopped step is
+not tried again. A runner's host-key lists are short, with problems first. The
+Dashboard counts a workflow that was cut off once, and no longer says all is
+well when it cannot check. One migration (2040, schema v2040); the runner
+protocol stays 15. See UPGRADING.md.
+
+### Added
+
+- **A workflow that failed because someone stopped a step says so**, and who:
+  "Why it failed: load was stopped by ops@example.com before it started". The
+  step is marked *Stopped*. No alert is sent for it. Where another step of a
+  parallel block failed by itself, the page names no one (`stoppedStep` on a
+  workflow run's detail, `stoppedBy` on a step).
+- **A sub-workflow's run names its parent**: *Workflow step of nightly-load*, with
+  a link to that workflow's run (`parentWorkflowName`, `parentTraceId`). Its box
+  in the parent's step graph has a status, and it counts as a step.
+- **The tries of a step are numbered** in a workflow run's timeline: "attempt 1
+  of 2" (`attempt`, `attempts`).
+- **A filter on a runner's host keys.** When a list has more than five keys,
+  *Problems* shows only those, and a box finds a host or a fingerprint.
+- **A reason's code is its tooltip** in Activity, in Needs attention and on a
+  workflow's steps too (`reasonCode`, `detailCode`).
+- `GET /runs?endedWithWorkflow=` keeps or leaves out the runs that ended only
+  because their workflow was cut off; `GET /overview` has
+  `endedWithWorkflow24h` and `stoppedWorkflows24h` for each agency.
+
+### Changed
+
+- **A step that someone stops is not tried again**, whatever its retries; the
+  next try used to start. *Stop all queued* and stopping runs while revoking an
+  SSH key count too, and so does a sub-workflow in which someone stopped a step
+  or whose run someone cancelled.
+- **A runner's host-key lists show five rows and scroll**, with the problems at
+  the top; the history of the approved keys stops at five as well.
+- **The line at the top of the Dashboard and of All agencies counts a workflow
+  that was cut off once.** Past 20 of its jobs the Dashboard counted some again,
+  and All agencies counted every one. The *Failed (24h)* tile still counts every
+  failed run.
+- **The API description gives every answer to starting a job or a workflow**: a
+  run, a deferred start (`pending`) or one that waits behind an active run
+  (`queued`, never described before), and the refusal `queue_full`. The answers
+  are the same.
+
+### Fixed
+
+- **A retried step showed its first try for good** in the step graph, so one that
+  failed and then succeeded stayed red. It shows the last. Runs from before
+  2.7.3 are as they were.
+- **Cancelling a scheduled workflow did not fully stop it**: if the running step
+  then failed, it was tried again. The workflow ends when it is cancelled; a job
+  already running is left to finish.
+- **"Healthy" from an old answer.** With the server down, an open Dashboard went
+  on saying all jobs were healthy, and All agencies that nothing needed
+  attention. After two refreshes with no answer they say they could not check.
+- **An approved host key past the first 5,000 lines of a runner's file** was
+  marked *Not in the file*, with a warning that its runs would fail. Cronomicon
+  says nothing of a key the report does not show.
+
+### Removed
+
+- Code that nothing but tests used: 33 functions of the server and two of the
+  app.
+
 ## [2.7.2] - 2026-12-23
 
 One way to say each thing (UN): times, permissions, and how a run was started
