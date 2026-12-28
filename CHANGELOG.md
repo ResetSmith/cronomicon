@@ -13,7 +13,7 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.7.3] - Unreleased
+## [2.7.3] - 2026-12-28
 
 A workflow's page shows how each step really ended, who stopped it, and which
 workflow a sub-workflow's run was part of; a stop is final, so a stopped step is
