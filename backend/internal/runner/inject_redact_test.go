@@ -25,9 +25,9 @@ func TestRunInjectionRedactionTokens(t *testing.T) {
 	insertRunner(t, svc, runnerID, "red", "online", []string{"bash"})
 	_, secretVal, varVal := seedInjectionRun(t, svc, runnerID, 6, true)
 
-	redact, injectsSecret, err := svc.runInjectionRedaction(context.Background(), "", "j1", "cronomicon", "", "prod")
+	redact, _, injectsSecret, err := svc.runInjectionNamed(context.Background(), "", "j1", "cronomicon", "", "prod")
 	if err != nil {
-		t.Fatalf("runInjectionRedaction: %v", err)
+		t.Fatalf("runInjectionNamed: %v", err)
 	}
 	if !injectsSecret {
 		t.Errorf("expected injectsSecret=true for a secret-bound run")
@@ -59,9 +59,9 @@ func TestRunInjectionRedactionVarOnly(t *testing.T) {
 		t.Fatalf("seed binding: %v", err)
 	}
 
-	redact, injectsSecret, err := svc.runInjectionRedaction(context.Background(), "", "j2", "cronomicon", "", "prod")
+	redact, _, injectsSecret, err := svc.runInjectionNamed(context.Background(), "", "j2", "cronomicon", "", "prod")
 	if err != nil {
-		t.Fatalf("runInjectionRedaction: %v", err)
+		t.Fatalf("runInjectionNamed: %v", err)
 	}
 	if injectsSecret {
 		t.Errorf("variable-only run must not report injectsSecret")
@@ -82,7 +82,7 @@ func TestRunInjectionRedactionKillSwitch(t *testing.T) {
 	// Flip the kill-switch off: the helper must short-circuit before reading bindings.
 	svc.cfg.SecretsInjectionEnabled = false
 
-	redact, injectsSecret, err := svc.runInjectionRedaction(context.Background(), "", "j1", "cronomicon", "", "prod")
+	redact, _, injectsSecret, err := svc.runInjectionNamed(context.Background(), "", "j1", "cronomicon", "", "prod")
 	if err != nil || injectsSecret || len(redact) != 0 {
 		t.Errorf("kill-switch off must be inert: redact=%v injectsSecret=%v err=%v", redact, injectsSecret, err)
 	}

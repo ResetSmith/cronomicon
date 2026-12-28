@@ -90,6 +90,12 @@ func TestProviderTable(t *testing.T) {
 		if ok, err := secretstore.Allowed(p, c.inside[0], []string{"../bad", prefix}); err != nil || !ok {
 			t.Errorf("%s: a malformed prefix beside a good one = %v, %v; want true", id, ok, err)
 		}
+		// Alone it matches nothing, and no prefixes at all allow nothing.
+		for _, none := range [][]string{{"../bad"}, {"secret//broken"}, nil} {
+			if ok, err := secretstore.Allowed(p, c.inside[0], none); err != nil || ok {
+				t.Errorf("%s: %q inside %q = %v, %v; want false, nil", id, c.inside[0], none, ok, err)
+			}
+		}
 	}
 }
 

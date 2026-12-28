@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"database/sql"
+	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"testing"
 )
 
@@ -66,7 +67,7 @@ func TestAWaitingRunHoldsUpOnlyItsOwnAgency(t *testing.T) {
 	pool := mustPool(t)
 	twoAgencies(t, pool)
 	s := New(pool, quietLog(), nil)
-	limit := maxConcurrentDB(ctxb(), pool)
+	limit := runcap.Max(ctxb(), pool)
 	fireA := func() {
 		s.fire("git", "alphas-nightly", "uid-alphas-nightly", "bash", "a-hosts", "Allow", "", "nightly", "")
 	}
@@ -136,8 +137,8 @@ func TestAnAgencysOwnCapHoldsItsFiresOnly(t *testing.T) {
 	if reason, want := skippedReason(t, pool, "alphas-nightly"), "Skipped: Alpha's concurrency cap was reached"; reason != want {
 		t.Fatalf("Alpha's third fire was skipped with %q, want %q", reason, want)
 	}
-	if !AtCapacity(ctxb(), pool, "ag-a") || AtCapacity(ctxb(), pool, "ag-b") {
-		t.Errorf("AtCapacity: Alpha %v, Beta %v; want Alpha held and Beta not", AtCapacity(ctxb(), pool, "ag-a"), AtCapacity(ctxb(), pool, "ag-b"))
+	if !runcap.AtProduction(ctxb(), pool, "ag-a").Reached || runcap.AtProduction(ctxb(), pool, "ag-b").Reached {
+		t.Errorf("at capacity: Alpha %v, Beta %v; want Alpha held and Beta not", runcap.AtProduction(ctxb(), pool, "ag-a").Reached, runcap.AtProduction(ctxb(), pool, "ag-b").Reached)
 	}
 	s.fire("git", "betas-nightly", "uid-betas-nightly", "bash", "b-hosts", "Allow", "", "nightly", "")
 	if n := runsOf(t, pool, "betas-nightly", "queued"); n != 1 {

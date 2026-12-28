@@ -18,8 +18,9 @@ import (
 // Token formats: "v3:" + <kekVersion> + ":" + base64(ciphertext) + ":" +
 // base64(nonce) + ":" + base64(wrappedDEK) is the bound form (2.5.1 SG2.10,
 // EncryptSetting); "v2:" the same, unbound, which every token was until 2.5.1
-// and which EncryptString still writes for BindSeals' reading of old values
-// and for tests. The embedded KEK version lets the decoder pick the right key
+// and which EncryptString writes for the tests that hold a database as an
+// older release left it, in this package and others, and for nothing else
+// (TestProductionSealsAreBound refuses any other caller). The embedded KEK version lets the decoder pick the right key
 // after a KEK rotation (PP-L5). Legacy "v1:"-prefixed tokens (no version
 // field) are still decryptable and are treated as KEK version 1.
 func EncryptString(cfg *config.Config, plaintext string) (string, error) {

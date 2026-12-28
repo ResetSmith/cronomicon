@@ -59,8 +59,9 @@ func TestAWorkflowRunSaysWhyItsStepsDidNotRun(t *testing.T) {
 	var got struct {
 		StatusReason *string `json:"statusReason"`
 		Steps        []struct {
-			StepName string  `json:"stepName"`
-			Detail   *string `json:"detail"`
+			StepName   string  `json:"stepName"`
+			Detail     *string `json:"detail"`
+			DetailCode *string `json:"detailCode"`
 		} `json:"steps"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -88,6 +89,20 @@ func TestAWorkflowRunSaysWhyItsStepsDidNotRun(t *testing.T) {
 		}
 		if d != want[s.StepName] {
 			t.Errorf("step %s: detail %q, want %q", s.StepName, d, want[s.StepName])
+		}
+		if s.DetailCode != nil {
+			t.Errorf("step %s: a sentence has no code, got %q", s.StepName, *s.DetailCode)
+		}
+	}
+	// 2.7.3: a stored code goes with its words, for the tooltip.
+	exec(`UPDATE runs SET queued_reason = 'runner_lost' WHERE id = 'r-b'`)
+	rec = gateReq(t, h, http.MethodGet, "/api/v1/workflow-runs/wr", gFinViewer, "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range got.Steps {
+		if s.StepName == "b" && (s.DetailCode == nil || *s.DetailCode != "runner_lost" || s.Detail == nil || *s.Detail == "runner_lost") {
+			t.Errorf("a step with a code = %s", rec.Body)
 		}
 	}
 }

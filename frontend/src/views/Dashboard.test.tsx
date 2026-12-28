@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { groupMarks, scoreWindow, inWindow, type Mark } from "../components/score-model";
 import { c } from "../theme";
@@ -118,6 +118,8 @@ describe("Dashboard → Score normalisation", () => {
 // CS-1 and CS-4 differ precisely by which of these is non-empty.
 const feeds = vi.hoisted(() => ({
   failed: [] as unknown[],
+  // How many more failed runs a stopped workflow's row stands for.
+  endedWithWorkflow: 0,
   warned: [] as unknown[],
   // 2.7.2 P12-5: GET /workflow-runs?ownFailure=true; null = it does not answer.
   stopped: [] as unknown[] | null,
@@ -152,7 +154,13 @@ vi.mock("../api/client", async (importOriginal) => {
         // status in the query is what tells them apart (CC.23's whole point).
         if (path === "/runs") {
           const status = opts?.params?.query?.status;
-          if (status === "danger") return { data: { items: feeds.failed, totalItems: feeds.failed.length } };
+          // 2.7.3: the tile asks for the count alone; the strip and the list for
+          // the failures no workflow's row stands for.
+          if (status === "danger") {
+            const own = opts?.params?.query?.endedWithWorkflow === false;
+            if (!own && opts?.params?.query?.pageSize !== 1) throw new Error("the Dashboard lists the failures no workflow stands for");
+            return { data: { items: feeds.failed, totalItems: feeds.failed.length + (own ? 0 : feeds.endedWithWorkflow) } };
+          }
           if (status === "warning") return { data: { items: feeds.warned, totalItems: feeds.warned.length } };
           const page = opts?.params?.query?.page as number | undefined;
           if (!status && page && feeds.scoreTotal != null) {
@@ -191,6 +199,7 @@ const renderDashboard = async (withProbe = false) => {
 
 beforeEach(() => {
   feeds.failed = [];
+  feeds.endedWithWorkflow = 0;
   feeds.warned = [];
   feeds.stopped = [];
   feeds.stoppedAfter = null;
@@ -571,12 +580,10 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     expect(screen.getByTestId("location").textContent).toBe("/runs?tab=workflow-runs&trace=wr-1");
   });
 
-  it("speaks for the step a restart ended with it, not for a job that failed by itself", async () => {
-    feeds.stopped = [stopped({ statusReason: "Cronomicon restarted", endedRuns: ["r-cut", "r-nested"] }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
+  it("stands for the runs a restart ended with it, however many, and the tile counts every one", async () => {
+    feeds.endedWithWorkflow = 25;
+    feeds.stopped = [stopped({ statusReason: "Cronomicon restarted" }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
     feeds.failed = [
-      failed("cut-off", { traceId: "r-cut", statusReason: "orchestrator_lost", workflowTraceId: "wr-1" }),
-      // A step of a sub-workflow: its workflow run is not the listed one.
-      failed("nested", { traceId: "r-nested", statusReason: "orchestrator_lost", workflowTraceId: "wr-1-child" }),
       failed("own", { traceId: "r-own", workflowTraceId: "wr-1" }),
       // Its workflow is not on the list: nothing else tells of it.
       failed("alone", { traceId: "r-alone", statusReason: "orchestrator_lost", workflowTraceId: "wr-9" }),
@@ -587,8 +594,8 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     expect(text[0]).toContain("nightly· workflowFailed ×2Cronomicon restarted");
     expect(text.join()).toContain("own· in nightly");
     expect(text.join()).toContain("alone");
-    expect(text.join()).not.toMatch(/cut-off|nested/);
     expect(strip().textContent).toContain("2 jobs and 1 workflow need attention.2 failed · 2 workflow runs stopped in the last 24 hours.");
+    expect(screen.getByText("Failed (24h)").closest('[role="button"]')!.textContent).toContain("27");
   });
 
   it("shows the words of a stored code", async () => {
@@ -613,6 +620,29 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     await renderDashboard();
     await screen.findByText("Could not check for failures.");
     expect(screen.queryByText(/healthy/)).toBeNull();
+  });
+
+  // 2.7.3: the server leaves the runs a restart cut off out of the failures, so
+  // they are said by the stopped workflows alone: when that list stops
+  // answering, "healthy" would hide them.
+  it("stops saying healthy when a list no longer answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await renderDashboard();
+      await waitFor(() => expect(strip().textContent).toContain("healthy"));
+      feeds.stopped = null;
+      feeds.endedWithWorkflow = 25;
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(strip().textContent).toContain("healthy"); // one missed answer is a blip
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await screen.findByText("Could not check for failures.");
+      expect(screen.queryByText(/healthy/)).toBeNull();
+      feeds.stopped = [stopped()];
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await waitFor(() => expect(strip().textContent).toContain("1 workflow needs attention."));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says that a list is missing beside what the others hold", async () => {

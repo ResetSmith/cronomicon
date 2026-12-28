@@ -29,6 +29,7 @@ var goldenVolatile = map[string]string{
 	"started_at":      "<ts>",
 	"completed_at":    "<ts>",
 	"workflow_run_id": "<wf-id>",
+	"step_node_id":    "<node>",
 }
 
 func goldenPool(t *testing.T) *sql.DB {

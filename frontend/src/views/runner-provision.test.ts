@@ -4,7 +4,6 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   containerLimitFlags,
-  defaultProvisionOptions,
   generateRunnerEnv,
   provisionOneLiner,
   provisionDockerRun,
@@ -23,6 +22,19 @@ const example = readFileSync(
 );
 
 const ORIGIN = "https://cronomicon.example.com";
+
+// The options with nothing chosen.
+function defaultProvisionOptions(origin: string): ProvisionOptions {
+  return {
+    origin,
+    token: "<TOKEN>",
+    name: "",
+    capabilities: [], // auto-detect on the host (override to narrow)
+    inventory: "cronomicon",
+    keyMode: "none",
+    checkout: false,
+  };
+}
 
 function fullOpts(): ProvisionOptions {
   return {

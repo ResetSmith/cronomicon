@@ -31,8 +31,8 @@ func TestMigrateUpDown(t *testing.T) {
 	if dirty {
 		t.Fatal("schema is dirty after up")
 	}
-	if v != 2030 {
-		t.Fatalf("schema version = %d, want 2030", v)
+	if v != 2040 {
+		t.Fatalf("schema version = %d, want 2040", v)
 	}
 
 	// Core tables should exist.

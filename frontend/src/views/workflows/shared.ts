@@ -6,7 +6,7 @@ export interface WfStep {
   type?: string; // job | parallel | branch | sequence | workflow (empty ⇒ job)
   name?: string;
   label?: string;
-  id?: string; // child-run trace id for a job node in a run graph (WB-O3 drill-in)
+  id?: string; // in a run graph, the trace id of the step's run: the last attempt's (WB-O3)
   status?: string | null;
   durationMs?: number | null;
   inputs?: Record<string, string>;
@@ -66,6 +66,13 @@ export interface WfRunStep {
   finishedAt?: string | null;
   durationMs?: number | null;
   detail?: string | null;
+  /** 2.7.3: the stored code behind detail, where there is one. */
+  detailCode?: string;
+  /** 2.7.3: which attempt of its step the run was, of how many so far; on a retried step only. */
+  attempt?: number;
+  attempts?: number;
+  /** 2.7.3: who stopped the run. */
+  stoppedBy?: string;
   logFilePath?: string | null;
   contextSnapshot?: Record<string, string> | null;
 }

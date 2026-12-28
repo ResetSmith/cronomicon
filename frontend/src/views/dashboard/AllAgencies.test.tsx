@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5; the Operations overview of 2.4.4 F3).
@@ -37,7 +37,7 @@ vi.mock("../../api/client", async (importOriginal) => {
         }
         if (path === "/runs") return { data: { items: RUNS } };
         if (path === "/me/context") return { data: CONTEXT };
-        if (path === "/overview") return { data: OVERVIEW };
+        if (path === "/overview") return OVERVIEW ? { data: OVERVIEW } : { error: { message: "no" } };
         if (path === "/overview/search") return { data: HITS };
         return { data: [] };
       }),
@@ -141,6 +141,7 @@ describe("the Operations overview (2.4.4 F3)", () => {
       ...(OVERVIEW as Record<string, unknown>),
       attention: [
         { kind: "job_failed", agencyId: "ag-a", agencyName: "agency-alpha", name: "payroll-export", id: "u-1", traceId: "t-1", workflowName: "month-end", at: "2026-10-16T11:00:00Z",
+          reason: "its runner stopped answering", reasonCode: "runner_lost",
           previousAck: { by: "m.chen@example.gov", runAt: "2026-10-15T02:03:00Z" } },
         { kind: "run_lost", agencyId: "ag-a", agencyName: "agency-alpha", name: "e2e-alpha-slow", id: "u-2", traceId: "t-2", at: "2026-10-16T10:50:00Z",
           acknowledged: { by: "j.ortiz@example.gov", relation: "outside", at: "2026-10-16T10:55:00Z" }, latestNote: "Agent rebooting.", noteCount: 2 },
@@ -150,6 +151,7 @@ describe("the Operations overview (2.4.4 F3)", () => {
     renderAt("/?agency=overview");
     await screen.findByTestId("overview");
     const [fresh, inHand] = screen.getAllByTestId("attention-item");
+    expect(within(fresh).getByText("its runner stopped answering").title).toBe("runner_lost"); // 2.7.3
     expect(fresh.textContent).toContain("payroll-export · in month-end"); // 2.7.2
     expect(inHand.textContent).not.toContain("· in");
     expect(fresh.textContent).toContain("Its previous failure");
@@ -265,11 +267,57 @@ describe("the Operations overview (2.4.4 F3)", () => {
     expect(screen.queryByLabelText("Status")).toBeNull();
   });
 
+  it("counts a cut-off workflow's runs once, with the workflow, in the strip and every one in the tile (2.7.3)", async () => {
+    OVERVIEW = {
+      ...(OVERVIEW as Record<string, unknown>),
+      agencies: [
+        { id: "ag-a", name: "agency-alpha", jobs: 5, pausedJobs: 0, workflows: 2, pausedWorkflows: 0, runs24h: { failure: 26 }, endedWithWorkflow24h: 25, stoppedWorkflows24h: 1, nextRunAt: null, repository: null, openNotices: 0 },
+        { id: "ag-b", name: "agency-beta", jobs: 4, pausedJobs: 0, workflows: 0, pausedWorkflows: 0, runs24h: { failure: 1 }, endedWithWorkflow24h: 0, stoppedWorkflows24h: 1, nextRunAt: null, repository: null, openNotices: 0 },
+      ],
+    };
+    renderAt("/?agency=overview");
+    await screen.findByTestId("overview");
+    expect(screen.getByLabelText("Status").textContent).toContain("2 failed · 2 workflow runs stopped in the last 24 hours.");
+    expect(screen.getByTestId("all-agencies-tiles").textContent).toContain("27Failed (24h)");
+  });
+
   it("says when nothing needs attention", async () => {
     OVERVIEW = { ...(OVERVIEW as Record<string, unknown>), attention: [], attentionTotal: 0 };
     renderAt("/?agency=overview");
     await screen.findByTestId("overview");
     expect(screen.getByLabelText("Status").textContent).toBe("Nothing needs attentionacross 2 agencies.");
+  });
+
+  // 2.7.3: the page keeps its last answer, so an old "nothing" must not go on
+  // being said once the server has stopped answering.
+  it("stops saying nothing needs attention when the server no longer answers", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const some = OVERVIEW as Record<string, unknown>;
+      const none = { ...some, attention: [], attentionTotal: 0 };
+      const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      const status = () => screen.getByLabelText("Status").textContent;
+      OVERVIEW = none;
+      renderAt("/?agency=overview");
+      await screen.findByTestId("overview");
+      OVERVIEW = null;
+      await poll();
+      expect(status()).toContain("Nothing needs attention"); // one missed answer is a blip
+      await poll();
+      expect(status()).toContain("Could not check what needs attention.");
+      expect(screen.queryByText(/Nothing needs attention/)).toBeNull();
+      OVERVIEW = some;
+      await poll();
+      expect(status()).toContain("2 items need attention");
+      expect(status()).not.toContain("Could not check");
+      OVERVIEW = null;
+      await poll();
+      await poll();
+      expect(status()).toContain("Could not check since"); // what it held is still shown
+      expect(status()).toContain("2 items need attention");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("draws the Score across every agency, its readout always showing, with an Agency column (F4)", async () => {

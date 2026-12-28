@@ -15,7 +15,6 @@ package secretstore
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
@@ -124,22 +123,4 @@ func Lookup(id string) (Provider, error) {
 		return p, nil
 	}
 	return nil, fmt.Errorf("%w: %q", ErrUnknownProvider, id)
-}
-
-// All returns every registered provider, ordered by id.
-func All() []Provider {
-	out := make([]Provider, 0, len(registry))
-	for _, p := range registry {
-		out = append(out, p)
-	}
-	slices.SortFunc(out, func(a, b Provider) int {
-		switch {
-		case a.ID() < b.ID():
-			return -1
-		case a.ID() > b.ID():
-			return 1
-		}
-		return 0
-	})
-	return out
 }

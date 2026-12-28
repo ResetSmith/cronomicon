@@ -44,11 +44,6 @@ import (
 // source of truth shared with the future runner-manifest endpoint — §3).
 type target = execspec.Target
 
-// SupportedRunType reports whether the SSH executor can run the given run-type.
-// Thin re-export of execspec.SupportedRunType so existing call sites
-// (internal/api/execution_mount.go) and tests keep referencing sshexec.
-func SupportedRunType(runType string) bool { return execspec.SupportedRunType(runType) }
-
 // Service is the SSH executor worker pool.
 type Service struct {
 	db       *sql.DB

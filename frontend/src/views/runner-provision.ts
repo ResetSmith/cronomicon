@@ -101,18 +101,6 @@ export interface ProvisionOptions {
   sandboxTasksMax?: string;
 }
 
-export function defaultProvisionOptions(origin: string): ProvisionOptions {
-  return {
-    origin,
-    token: "<TOKEN>",
-    name: "",
-    capabilities: [], // auto-detect on the host (override to narrow)
-    inventory: "cronomicon",
-    keyMode: "none",
-    checkout: false,
-  };
-}
-
 // assertVar throws when the template has no `NAME=` line (active or
 // `#`-commented) — that's the drift guard — and returns the matching regex.
 function assertVar(text: string, name: string): RegExp {

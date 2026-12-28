@@ -20,21 +20,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 )
 
-// runLocalToolchain executes a local run-type (ansible/terraform) ON the agent
-// host — the reason runners exist (the distroless app image lacks these
-// toolchains). It shells out to ansible-playbook / terraform with the manifest
-// body + env, streaming combined stdout+stderr line-by-line. The process is
-// killed if ctx is cancelled (kill control op or timeout).
-//
-// Every run gets a fresh 0700 per-run workdir under StateDir (§6.1): it is the
-// process cwd, holds the materialized inventory temp file, and is removed on
-// EVERY exit path — success, failure, and kill (the process dies via ctx; the
-// defer still runs). Previously only the inventory temp file was cleaned.
-func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) int {
-	code, _ := runLocalToolchainReason(ctx, m, cfg, nil, emit)
-	return code
-}
-
 // localKeysReason is the status reason of a run that stopped because a key it
 // needed is kept on this runner and the runner may not use one (RK-11).
 func localKeysReason(err error) string {
@@ -44,9 +29,20 @@ func localKeysReason(err error) string {
 	return ""
 }
 
-// runLocalToolchainReason is runLocalToolchain with the run's status reason
-// (2.5.7): ReasonLocalKeysOff when the run stopped for a key kept on this
-// runner, else none.
+// runLocalToolchainReason executes a local run-type (ansible/terraform) ON the agent
+// host — the reason runners exist (the distroless app image lacks these
+// toolchains). It shells out to ansible-playbook / terraform with the manifest
+// body + env, streaming combined stdout+stderr line-by-line. The process is
+// killed if ctx is cancelled (kill control op or timeout).
+//
+// Every run gets a fresh 0700 per-run workdir under StateDir (§6.1): it is the
+// process cwd, holds the materialized inventory temp file, and is removed on
+// EVERY exit path — success, failure, and kill (the process dies via ctx; the
+// defer still runs). Previously only the inventory temp file was cleaned.
+//
+// It answers the exit code and the run's status reason (2.5.7):
+// ReasonLocalKeysOff when the run stopped for a key kept on this runner, else
+// none.
 //
 // rc is a certificate run's certificate (2.5.8 SC-13), nil otherwise. The
 // toolchain then logs in through an ssh-agent this process serves for the run

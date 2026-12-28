@@ -66,7 +66,7 @@ func TestCA4b_TheLevelsCombine(t *testing.T) {
 		}
 	}
 	// An entry's calendars alone read as before 2.5.3.
-	if r := Reason(EvaluateFor(noFreeze, "ag", []string{"holidays"}, nil, day)); r != `Skipped: suppressed by calendar "holidays" (Christmas Eve)` {
+	if r := Reason(EvaluateBindings(noFreeze, "ag", Bindings{EntrySkip: []string{"holidays"}}, day)); r != `Skipped: suppressed by calendar "holidays" (Christmas Eve)` {
 		t.Errorf("an entry's skip reads %q, as before", r)
 	}
 }
@@ -79,7 +79,7 @@ func TestCA4b_AnEntrysOwnConflictReadsAsBefore(t *testing.T) {
 		"holidays": {Name: "holidays", Owner: "ag", Days: DaySet{day: "Christmas"}},
 		"weekdays": {Name: "weekdays", Owner: "ag", Days: DaySet{day: ""}},
 	}
-	v := EvaluateFor(sets, "ag", []string{"holidays"}, []string{"weekdays"}, day)
+	v := EvaluateBindings(sets, "ag", Bindings{EntrySkip: []string{"holidays"}, EntryOnly: []string{"weekdays"}}, day)
 	if v.AlsoAllowedBy != "" || Reason(v) != `Skipped: suppressed by calendar "holidays" (Christmas)` {
 		t.Errorf("an entry's skip over its only: %+v %q", v, Reason(v))
 	}

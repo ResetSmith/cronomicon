@@ -557,24 +557,6 @@ func (s *Service) RevokeSessions(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// RequireRole gates an endpoint behind a named role. Must be wrapped inside
-// RequireSession so the identity is present.
-func (s *Service) RequireRole(role string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := IdentityFrom(r.Context())
-		if !ok {
-			httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-			return
-		}
-		if !id.HasRole(role) {
-			s.AuditDenied(r, id.Email, "insufficient_role", role, "")
-			httpx.Fail(w, http.StatusForbidden, "forbidden", "requires role: "+role)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func orDefault(v, def string) string {
 	if v == "" {
 		return def

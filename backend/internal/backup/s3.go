@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
@@ -133,12 +132,4 @@ func putOptions(localPath string) (minio.PutObjectOptions, error) {
 		ContentType:  "application/octet-stream",
 		UserMetadata: map[string]string{recipientsMetadata: strings.Join(fps, ",")},
 	}, nil
-}
-
-// resolveS3Creds picks static V4 credentials when both keys are configured,
-// otherwise falls back to the ambient AWS credential chain (V1.1-11). Delegates
-// to logarchive.ResolveCreds since SL-1; kept as the env-config adapter the
-// tests pin.
-func resolveS3Creds(cfg *config.Config) (creds *credentials.Credentials, mode string) {
-	return logarchive.ResolveCreds(cfg.BackupS3AccessKey, cfg.BackupS3SecretKey)
 }

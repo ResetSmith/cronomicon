@@ -52,8 +52,8 @@ describe("WorkflowRunDetail", () => {
   });
 
   it("says nothing more of a step that ran and failed, and says why its run ended", async () => {
-    show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "its runner stopped answering, restarted or was removed while the job was running" })] });
-    expect(await screen.findByText("its runner stopped answering, restarted or was removed while the job was running")).toBeTruthy();
+    show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "its runner stopped answering, restarted or was removed while the job was running", detailCode: "runner_lost" })] });
+    expect((await screen.findByText("its runner stopped answering, restarted or was removed while the job was running")).title).toBe("runner_lost"); // 2.7.3: the code
     expect(screen.queryByText(/Why it failed/)).toBeNull();
   });
 
@@ -67,6 +67,65 @@ describe("WorkflowRunDetail", () => {
   it("still says why it failed inside the workflow's own panel, which has no strip", async () => {
     show({ status: "danger", statusReason: "importer did not start", steps: [step({ status: "skipped" })] }, false);
     expect((await screen.findByText(/Why it failed/)).closest('[role="note"]')!.textContent).toMatch(/importer did not start/);
+  });
+
+  // 2.7.3: the step's last attempt is how it went; the first stays in the timeline.
+  it("counts a retried step once, as it ended, and numbers its attempts", async () => {
+    show({
+      status: "success",
+      steps: [step({ status: "danger", attempt: 1, attempts: 2 }), step({ id: "r-2", status: "success", attempt: 2, attempts: 2 }), step({ id: "r-3", stepName: "report", status: "success" })],
+    });
+    expect(await screen.findByText("attempt 1 of 2")).toBeTruthy();
+    expect(screen.getByText("attempt 2 of 2")).toBeTruthy();
+    expect(screen.getAllByText(/^attempt /)).toHaveLength(2);
+    expect(screen.getByText("Steps").parentElement!.textContent).toBe("Steps2");
+  });
+
+  it("says who stopped the step it failed at, and marks that step", async () => {
+    show({
+      status: "danger",
+      stoppedStep: { kind: "job", name: "importer", by: "svc:ci", started: false },
+      steps: [step({ status: "danger", stoppedBy: "svc:ci" })],
+    });
+    expect((await screen.findByRole("note")).textContent).toBe("Why it failed: importer was stopped by Token ci before it started");
+    expect(screen.getByText("Stopped by Token ci before it started")).toBeTruthy();
+    expect(screen.getByTitle("Stopped by Token ci")).toBeTruthy();
+  });
+
+  it("says it of a step in a sub-workflow, and of a sub-workflow that was cancelled", async () => {
+    show({ status: "danger", stoppedStep: { kind: "job", name: "importer", by: "ops@example.com", started: true, inWorkflow: "load" } });
+    expect((await screen.findByRole("note")).textContent).toBe("Why it failed: importer, a step of load, was stopped by ops@example.com");
+    cleanup();
+    show({ status: "danger", stoppedStep: { kind: "workflow", name: "load", started: true } });
+    expect((await screen.findByRole("note")).textContent).toBe("Why it failed: load was cancelled");
+  });
+
+  it.each([true, false])("names and links the workflow whose step it was (its own page: %s)", async (own) => {
+    show({ status: "success", ownerAgency: "ag-1", parentWorkflowName: "nightly-load", parentTraceId: "wr-0", steps: [step({ status: "success" })] }, own);
+    const link = await screen.findByRole("link", { name: "nightly-load" });
+    expect(link.getAttribute("href")).toBe("/runs?tab=workflow-runs&trace=wr-0&agency=ag-1");
+    expect(link.parentElement!.textContent).toContain("Workflow step of nightly-load");
+  });
+
+  it("counts a sub-workflow that was reached as a step, wherever it is", async () => {
+    show({
+      status: "danger",
+      steps: [step({ status: "success" })],
+      graph: [
+        { type: "job", name: "importer", status: "success" },
+        { type: "branch", pass: [{ type: "sequence", steps: [{ type: "workflow", workflow: "load", status: "danger" }] }], fail: [] },
+        { type: "workflow", workflow: "never" },
+      ],
+    });
+    expect((await screen.findByText("Steps")).parentElement!.textContent).toBe("Steps21 failed");
+  });
+
+  // A workflow of sub-workflows only has no job run: its graph was not drawn.
+  it("draws the graph of a workflow that runs sub-workflows only", async () => {
+    show({ status: "success", steps: [], graph: [{ type: "workflow", name: "s", workflow: "load", status: "success" }] });
+    expect(await screen.findByText("Step graph")).toBeTruthy();
+    expect(screen.getByText(/load/)).toBeTruthy();
+    expect(screen.queryByText(/No step-level detail/)).toBeNull();
   });
 
   // The read when a run ends is a first load to useGet, which clears the data

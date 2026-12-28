@@ -599,7 +599,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	// been documented on the job row since the spec was written and assigned only
 	// on the DETAIL path, so every list consumer read a promise the list never
 	// kept. Computed through the full Spec (cron, interval, window) rather than
-	// bare cronutil.Next — the projection must not show a phantom fire outside an
+	// the cron expression alone — the projection must not show a phantom fire outside an
 	// entry's window, nor nothing at all for an interval-mode entry.
 	jobOwners := make([]nextRunOwner, 0, len(bases))
 	for _, j := range bases {
@@ -3750,8 +3750,8 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	var total int
 	_ = s.db.QueryRowContext(r.Context(), "SELECT COUNT(*) "+base, args...).Scan(&total)
 
-	query := "SELECT id, workflow_id, workflow_name, status, triggered_by, started_at, completed_at, created_at, schedule_name, duration_ms, cancelled, queued_reason, suppressed_by_calendar, trigger_kind, reacted_to_run_id, reaction_depth, workflow_uid " + base +
-		orderBy + " LIMIT ? OFFSET ?"
+	query := "SELECT id, workflow_id, workflow_name, status, triggered_by, started_at, completed_at, created_at, schedule_name, duration_ms, cancelled, queued_reason, suppressed_by_calendar, trigger_kind, reacted_to_run_id, reaction_depth, workflow_uid, parent_workflow_run_id, " +
+		agencyid.ParentWorkflowNameSQL("workflow_runs") + " " + base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
 	rows, err := s.db.QueryContext(r.Context(), query, args...)
@@ -3777,12 +3777,14 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		reactionDepth  sql.NullInt64
 		// R2-1 — the workflow's permanent identity, frozen at insert.
 		workflowUID sql.NullString
+		// 2.7.3: the workflow run whose step this one was, and its workflow.
+		parentTraceID, parentName sql.NullString
 	}
 	var bases []wfRunBase
 	for rows.Next() {
 		var b wfRunBase
 		if err := rows.Scan(&b.traceID, &b.wrid, &b.wfName, &b.status, &b.triggeredBy, &b.startedAt, &b.completedAt, &b.createdAt, &b.scheduleName, &b.durationMs, &b.cancelled,
-			&b.queuedReason, &b.suppressedByCalendar, &b.triggerKind, &b.reactedToRunID, &b.reactionDepth, &b.workflowUID); err != nil {
+			&b.queuedReason, &b.suppressedByCalendar, &b.triggerKind, &b.reactedToRunID, &b.reactionDepth, &b.workflowUID, &b.parentTraceID, &b.parentName); err != nil {
 			continue
 		}
 		bases = append(bases, b)
@@ -3842,6 +3844,7 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		if now := wfNamesNow[b.workflowUID.String]; now != "" && now != b.wfName {
 			items[len(items)-1]["workflowNameNow"] = now
 		}
+		nameParentWorkflow(items[len(items)-1], b.parentTraceID.String, b.parentName.String)
 	}
 	if q.Get("ownFailure") == "true" {
 		ids := make([]any, len(bases))
@@ -3870,32 +3873,88 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 // the run). It answers the refusal itself and returns false. Shared by the
 // run's GET and its notes (2.5.2 OP-13), so the two cannot disagree.
 func (s *Server) workflowRunReadable(w http.ResponseWriter, r *http.Request, wrAgency string, stepsSnapshot sql.NullString, children []wfChildRun) bool {
-	id, hasID := auth.IdentityFrom(r.Context())
-	if !hasID || id.Unrestricted() {
-		return true
-	}
-	if !id.ReadsAgency(wrAgency) {
-		s.notReadable(w, r, "", "workflow run")
-		return false
-	}
-	for _, cr := range children {
-		if !auth.ScopeReadableIn(id, cr.scopeOwner, cr.scope) {
-			s.notReadable(w, r, cr.scope, "workflow run")
-			return false
-		}
-	}
-	stepScopes, err := s.workflowRunStepScopes(r.Context(), stepsSnapshot, wrAgency)
+	reads, scope, err := s.readsWorkflowRun(r, wrAgency, stepsSnapshot, children)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}
-	for _, st := range stepScopes {
-		if !auth.ScopeReadableIn(id, st.owner, st.scope) {
-			s.notReadable(w, r, st.scope, "workflow run")
-			return false
+	if !reads {
+		s.notReadable(w, r, scope, "workflow run")
+	}
+	return reads
+}
+
+// readsWorkflowRun is workflowRunReadable's question without its answer: may
+// the caller read the run, and if not, the scope that says so.
+func (s *Server) readsWorkflowRun(r *http.Request, wrAgency string, stepsSnapshot sql.NullString, children []wfChildRun) (bool, string, error) {
+	id, hasID := auth.IdentityFrom(r.Context())
+	if !hasID || id.Unrestricted() {
+		return true, "", nil
+	}
+	if !id.ReadsAgency(wrAgency) {
+		return false, "", nil
+	}
+	for _, cr := range children {
+		if !auth.ScopeReadableIn(id, cr.scopeOwner, cr.scope) {
+			return false, cr.scope, nil
 		}
 	}
-	return true
+	stepScopes, err := s.workflowRunStepScopes(r.Context(), stepsSnapshot, wrAgency)
+	if err != nil {
+		return false, "", err
+	}
+	for _, st := range stepScopes {
+		if !auth.ScopeReadableIn(id, st.owner, st.scope) {
+			return false, st.scope, nil
+		}
+	}
+	return true, "", nil
+}
+
+// childRunScopes is a workflow run's child runs as far as a read check looks at
+// them: each scope once. The page of a live run asks it at every poll, and
+// loadWorkflowChildRuns reads every run's values and outputs.
+func (s *Server) childRunScopes(ctx context.Context, wfTraceID string) ([]wfChildRun, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(scope, ''), `+agencyid.RunScopeOwnerSQL("agencies_json")+`
+		FROM runs WHERE workflow_run_id = ?`, wfTraceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []wfChildRun
+	for rows.Next() {
+		var cr wfChildRun
+		if err := rows.Scan(&cr.scope, &cr.scopeOwner); err != nil {
+			return nil, err
+		}
+		out = append(out, cr)
+	}
+	return out, rows.Err()
+}
+
+// readsSubWorkflowRun is the same question of a run by its id. A run's own read
+// check does not go down into its sub-workflows, so what is said of one on its
+// parent's page asks this (2.7.3).
+func (s *Server) readsSubWorkflowRun(r *http.Request, traceID string) (bool, error) {
+	if id, ok := auth.IdentityFrom(r.Context()); !ok || id.Unrestricted() {
+		return true, nil
+	}
+	var agency string
+	var snapshot sql.NullString
+	err := s.db.QueryRowContext(r.Context(), `SELECT `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, steps_snapshot
+		FROM workflow_runs WHERE id = ?`, traceID).Scan(&agency, &snapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil // cleaned up since the caller saw it
+	}
+	if err != nil {
+		return false, err
+	}
+	children, err := s.childRunScopes(r.Context(), traceID)
+	if err != nil {
+		return false, err
+	}
+	reads, _, err := s.readsWorkflowRun(r, agency, snapshot, children)
+	return reads, err
 }
 
 // requireReadableWorkflowRun finds one workflow run and applies its read check:
@@ -3934,12 +3993,14 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	var durationMs sql.NullInt64
 	var cancelled int
 	var wrAgency string
-	var wfUID, statusReason sql.NullString
+	var wfUID, statusReason, parentTraceID, parentName, haltedBy sql.NullString
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT workflow_id, workflow_name, status, triggered_by, started_at, completed_at, schedule_name, duration_ms, steps_snapshot, cancelled,
-		       `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, workflow_uid, queued_reason
+		       `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, workflow_uid, queued_reason,
+		       parent_workflow_run_id, `+agencyid.ParentWorkflowNameSQL("workflow_runs")+`, halted_by_run
 		FROM workflow_runs WHERE id = ?
-	`, traceID).Scan(&wrid, &wfName, &status, &triggeredBy, &startedAt, &completedAt, &scheduleName, &durationMs, &stepsSnapshot, &cancelled, &wrAgency, &wfUID, &statusReason)
+	`, traceID).Scan(&wrid, &wfName, &status, &triggeredBy, &startedAt, &completedAt, &scheduleName, &durationMs, &stepsSnapshot, &cancelled, &wrAgency, &wfUID, &statusReason,
+		&parentTraceID, &parentName, &haltedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "workflow run not found")
 		return
@@ -3960,10 +4021,17 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	if !s.workflowRunReadable(w, r, wrAgency, stepsSnapshot, children) {
 		return
 	}
-	stats := make(map[string]nodeStat, len(children))
+	// 2.7.3: by the step each run was for, so that a step's LAST attempt is what
+	// the graph shows (the children come in the order they were made). A retry
+	// has an id of its own, and the graph showed the first attempt for good.
+	stats, err := s.subWorkflowStats(r, traceID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	jobIDs := make([]string, 0, len(children))
 	for _, cr := range children {
-		stats[cr.id] = nodeStat{status: mapRunStatus(cr.status), durationMs: nullInt64ToPtr(cr.durationMs)}
+		stats[cr.nodeID] = nodeStat{runID: cr.id, status: mapRunStatus(cr.status), durationMs: nullInt64ToPtr(cr.durationMs)}
 		jobIDs = append(jobIDs, cr.id)
 	}
 
@@ -3993,10 +4061,139 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	if t := runreason.Differs(statusReason.String); t != "" {
 		resp["statusReasonText"] = t // 2.7.2 P12-2
 	}
+	nameParentWorkflow(resp, parentTraceID.String, parentName.String)
+	if status == "failure" && cancelled == 0 && statusReason.String == "" && haltedBy.String != "" {
+		stopped, err := s.stoppedStep(r, haltedBy.String)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if stopped != nil {
+			resp["stoppedStep"] = stopped
+		}
+	}
 	if ann := s.runAnnotation(r.Context(), "workflow", wfUID.String, wrAgency); ann != nil {
 		resp["annotation"] = ann
 	}
 	httpx.JSON(w, http.StatusOK, resp)
+}
+
+// nameParentWorkflow says on a workflow run which run's step it was (2.7.3
+// item 6): both keys, or neither where the parent is not named.
+func nameParentWorkflow(out map[string]any, parentTraceID, parentName string) {
+	if parentName == "" {
+		return
+	}
+	out["parentWorkflowName"], out["parentTraceId"] = parentName, parentTraceID
+}
+
+// subWorkflowRunsSQL reads the sub-workflow runs of one run, a step's attempts
+// in order; its own agency's only, as agencyid.ParentWorkflowNameSQL (another
+// agency's was possible before 2.4.2).
+var subWorkflowRunsSQL = `
+		SELECT c.id, c.parent_node_id, c.status, c.cancelled, c.duration_ms FROM workflow_runs c
+		 WHERE c.parent_workflow_run_id = ?1 AND c.parent_node_id IS NOT NULL
+		   AND ` + agencyid.Owner("c.agency_id") + ` = (SELECT ` + agencyid.Owner("p.agency_id") + ` FROM workflow_runs p WHERE p.id = ?1)
+		 ORDER BY c.created_at, c.rowid`
+
+// subWorkflowStats is how each sub-workflow step of a run went, by the step's
+// node id: its last attempt's run (2.7.3; a sub-workflow's box had no status).
+// How the step went is this run's to say; the run itself is named only to one
+// who may read it.
+func (s *Server) subWorkflowStats(r *http.Request, traceID string) (map[string]nodeStat, error) {
+	out, err := s.loadSubWorkflowStats(r.Context(), traceID)
+	if err != nil {
+		return nil, err
+	}
+	for node, st := range out { // the rows are closed: each check reads
+		reads, err := s.readsSubWorkflowRun(r, st.runID)
+		if err != nil {
+			return nil, err
+		}
+		if !reads {
+			st.runID = ""
+			out[node] = st
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) loadSubWorkflowStats(ctx context.Context, traceID string) (map[string]nodeStat, error) {
+	out := map[string]nodeStat{}
+	rows, err := s.db.QueryContext(ctx, subWorkflowRunsSQL, traceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, node, status string
+		var cancelled int
+		var durationMs sql.NullInt64
+		if err := rows.Scan(&id, &node, &status, &cancelled, &durationMs); err != nil {
+			return nil, err
+		}
+		out[node] = nodeStat{runID: id, status: workflowDisplayStatus(status, cancelled), durationMs: nullInt64ToPtr(durationMs)}
+	}
+	return out, rows.Err()
+}
+
+// stoppedStep is the step at which a person stopped a failed workflow run
+// (2.7.3 item 4, UN-Q24), from the run or sub-workflow run its walk halted at;
+// nil where the step ran and failed by itself. It goes down through
+// sub-workflows, which halt at a step of their own. It is worked out here and
+// never stored as the run's reason, which would raise an alert.
+//
+// Only what this reader could open is named: a run, and each sub-workflow's run
+// on the way to it, passes its own read check.
+func (s *Server) stoppedStep(r *http.Request, haltedBy string) (map[string]any, error) {
+	ctx := r.Context()
+	in := "" // the sub-workflow the step was in
+	for range workflow.MaxWorkflowDepth + 1 {
+		var name, by, scope, scopeOwner, owner string
+		var started bool
+		err := s.db.QueryRowContext(ctx, `
+			SELECT job_name, COALESCE(killed_by, ''), COALESCE(started_at, '') <> '', COALESCE(scope, ''), `+agencyid.RunScopeOwnerSQL("agencies_json")+`,
+			       `+agencyid.ColumnOwnerSQL("runs", "owner_agency")+`
+			  FROM runs WHERE id = ?`, haltedBy).Scan(&name, &by, &started, &scope, &scopeOwner, &owner)
+		if err == nil {
+			if id, ok := auth.IdentityFrom(ctx); by == "" || ok && !id.Unrestricted() && (!id.ReadsAgency(owner) || !auth.ScopeReadableIn(id, scopeOwner, scope)) {
+				return nil, nil
+			}
+			out := map[string]any{"kind": "job", "name": name, "by": by, "started": started}
+			if in != "" {
+				out["inWorkflow"] = in
+			}
+			return out, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		var cancelled int
+		var next sql.NullString
+		err = s.db.QueryRowContext(ctx, `SELECT workflow_name, cancelled, halted_by_run FROM workflow_runs WHERE id = ?`, haltedBy).
+			Scan(&name, &cancelled, &next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil // cleaned up
+		}
+		if err != nil {
+			return nil, err
+		}
+		if reads, err := s.readsSubWorkflowRun(r, haltedBy); err != nil || !reads {
+			return nil, err
+		}
+		if cancelled == 1 {
+			out := map[string]any{"kind": "workflow", "name": name, "started": true}
+			if in != "" {
+				out["inWorkflow"] = in
+			}
+			return out, nil
+		}
+		if next.String == "" {
+			return nil, nil
+		}
+		in, haltedBy = name, next.String
+	}
+	return nil, nil
 }
 
 // workflowDisplayStatus maps a workflow run's raw status to its display status,
@@ -4238,6 +4435,20 @@ func runsEndedWithSQL(n int) string {
 		 WHERE r.queued_reason = '` + runreason.OrchestratorLost + `' AND ` + agencyid.Owner("r.owner_agency") + ` = t.agency`
 }
 
+// runEndedWithWorkflowSQL is the same question asked of one row of runs (2.7.3,
+// GET /runs?endedWithWorkflow=): was it ended only because its workflow was cut
+// off, and does that workflow's own row say so (workflow.StoppedSQL, the same
+// agency's)? It walks up from the run, and only from a run with that reason.
+// It must name exactly the runs runsEndedWithSQL names, or a failure is counted
+// twice or by nothing (TestARunIsCountedOnceWithItsWorkflow).
+var runEndedWithWorkflowSQL = `(COALESCE(runs.queued_reason, '') = '` + runreason.OrchestratorLost + `' AND EXISTS (
+	WITH RECURSIVE up(id) AS (
+		SELECT runs.workflow_run_id
+		UNION
+		SELECT c.parent_workflow_run_id FROM up JOIN workflow_runs c ON c.id = up.id)
+	SELECT 1 FROM up CROSS JOIN workflow_runs ON workflow_runs.id = up.id
+	 WHERE ` + workflow.StoppedSQL + ` AND ` + agencyid.Owner("workflow_runs.agency_id") + ` = ` + agencyid.Owner("runs.owner_agency") + `))`
+
 // runsEndedWith is, for each of these workflow runs, the job runs that were ended
 // only because it was cut off, those of its sub-workflows included (2.7.2
 // P12-5): what the Dashboard's one row for it stands for. Only runs of the
@@ -4286,6 +4497,11 @@ func (s *Server) childTraceIDs(r *http.Request, wfTraceID string) []string {
 // wfChildRun is one child run of a workflow run, loaded for the run-detail
 // serializer (the flat timeline + the merged graph statuses + redacted context).
 type wfChildRun struct {
+	// nodeID is the step the run was for: runs.step_node_id, or the run's own
+	// id for one from before 2.7.3, as a step's first attempt has.
+	nodeID string
+	// killedBy is who stopped it, "" for a run no one did.
+	killedBy                            string
 	id, jobName, runType, status, scope string
 	startedAt, completedAt              sql.NullString
 	durationMs                          sql.NullInt64
@@ -4299,6 +4515,7 @@ type wfChildRun struct {
 
 // nodeStat is a graph node's live outcome, merged onto the snapshot by node id.
 type nodeStat struct {
+	runID      string // the last attempt's
 	status     string
 	durationMs any // *int64 or nil, via nullInt64ToPtr
 }
@@ -4314,8 +4531,10 @@ func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfC
 	rows, err := s.db.QueryContext(r.Context(), `
 		SELECT id, job_name, run_type, status, COALESCE(scope,''), started_at, completed_at, duration_ms, env_json, outputs_json,
 		       COALESCE(queued_reason, ''),
-		       `+agencyid.RunScopeOwnerSQL("agencies_json")+`
-		FROM runs WHERE workflow_run_id = ? ORDER BY created_at
+		       `+agencyid.RunScopeOwnerSQL("agencies_json")+`,
+		       COALESCE(step_node_id, id), COALESCE(killed_by, '')
+		-- To the second, then as they were written: a step's attempts in order.
+		FROM runs WHERE workflow_run_id = ? ORDER BY created_at, rowid
 	`, wfTraceID)
 	if err != nil {
 		return nil, err
@@ -4325,7 +4544,7 @@ func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfC
 	for rows.Next() {
 		var cr wfChildRun
 		if err := rows.Scan(&cr.id, &cr.jobName, &cr.runType, &cr.status, &cr.scope,
-			&cr.startedAt, &cr.completedAt, &cr.durationMs, &cr.envJSON, &cr.outputsJSON, &cr.reason, &cr.scopeOwner); err != nil {
+			&cr.startedAt, &cr.completedAt, &cr.durationMs, &cr.envJSON, &cr.outputsJSON, &cr.reason, &cr.scopeOwner, &cr.nodeID, &cr.killedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, cr)
@@ -4364,9 +4583,13 @@ func (s *Server) workflowRunSteps(r *http.Request, children []wfChildRun, contai
 		redactors[k] = red
 		return red
 	}
+	attempts, seen := map[string]int{}, map[string]int{} // by step
+	for _, cr := range children {
+		attempts[cr.nodeID]++
+	}
 	steps := make([]map[string]any, 0, len(children))
 	for i, cr := range children {
-		stepType := containers[cr.id]
+		stepType := containers[cr.nodeID]
 		if stepType == "" {
 			stepType = "job"
 		}
@@ -4384,6 +4607,16 @@ func (s *Server) workflowRunSteps(r *http.Request, children []wfChildRun, contai
 			"logFilePath":     nil,
 			"contextSnapshot": runContextSnapshot(cr, getRedactor),
 		})
+		if n := attempts[cr.nodeID]; n > 1 { // 2.7.3: a retried step
+			seen[cr.nodeID]++
+			steps[i]["attempt"], steps[i]["attempts"] = seen[cr.nodeID], n
+		}
+		if code := runreason.Code(cr.reason); code != "" {
+			steps[i]["detailCode"] = code
+		}
+		if cr.killedBy != "" {
+			steps[i]["stoppedBy"] = cr.killedBy
+		}
 	}
 	return steps
 }
@@ -4521,9 +4754,7 @@ func graphNode(st workflow.Step, stats map[string]nodeStat) map[string]any {
 		// inlined — it has its own run detail to drill into, and inlining would
 		// make the parent's canvas grow without bound with someone else's graph.
 		n["workflow"] = st.Workflow
-		if st.NodeID != "" {
-			n["id"] = st.NodeID
-		}
+		applyNodeStat(n, st.NodeID, stats)
 	case "branch":
 		if st.Condition != nil {
 			// label is what StepChain shows; the structured fields let the canvas
@@ -4566,6 +4797,9 @@ func applyNodeStat(n map[string]any, id string, stats map[string]nodeStat) {
 		n["id"] = id
 	}
 	if cs, ok := stats[id]; ok {
+		if cs.runID != "" {
+			n["id"] = cs.runID
+		}
 		n["status"] = cs.status
 		n["durationMs"] = cs.durationMs
 	}
@@ -4597,6 +4831,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	runnerFilter := q.Get("runnerId")
 	calendarFilter := q.Get("calendar")
 	stoppedFilter := q.Get("stopped")
+	endedWithWorkflow := q.Get("endedWithWorkflow")
 	triggerKindFilter := q.Get("triggerKind")
 	reactedToFilter := q.Get("reactedTo")
 	traceFilter := q.Get("trace")
@@ -4672,6 +4907,13 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		base += " AND killed_by IS NOT NULL"
 	} else if stoppedFilter == "false" {
 		base += " AND killed_by IS NULL"
+	}
+	// 2.7.3: the runs a stopped workflow's own row stands for (its endedRuns).
+	// The Dashboard counts failures without them, however many there are.
+	if endedWithWorkflow == "true" {
+		base += " AND " + runEndedWithWorkflowSQL
+	} else if endedWithWorkflow == "false" {
+		base += " AND NOT " + runEndedWithWorkflowSQL
 	}
 	// RX-17 — "show me everything a reaction caused". trigger_kind is the run's
 	// own provenance, so this is one predicate rather than a join.
@@ -5982,10 +6224,16 @@ func (s *Server) attachActivityRuns(ctx context.Context, items []map[string]any)
 			if summary, _ := it["summary"].(string); why == "" || it["kind"] == "run-start" || strings.Contains(summary, why) {
 				continue
 			}
-			if runreason.IsNote(stored.String) {
+			switch {
+			case runreason.IsNote(stored.String):
 				it["note"] = why
-			} else if it["outcome"] != "success" {
+			case it["outcome"] != "success":
 				it["reason"] = why
+			default:
+				continue
+			}
+			if code := runreason.Code(stored.String); code != "" {
+				it["reasonCode"] = code // 2.7.3: the tooltip
 			}
 		}
 	}
@@ -6294,19 +6542,19 @@ func workflowStatusFilter(display string) (string, []any) {
 // 6): the words the column SHOWS (frontend runVocabulary.runTrigger), so a
 // sort by By orders what a person reads. Sorting on triggered_by scattered
 // "Workflow step" rows among people by a hidden actor and ordered "Schedule
-// …" rows by "scheduler". ofRuns is for runs, which carry setup_action and
-// name the workflow of a step.
+// …" rows by "scheduler". ofRuns is for runs, which carry setup_action; either
+// names the workflow of a step.
 func runTriggerWordsSQL(ofRuns bool) string {
-	setup, step := "", "'Workflow step'"
+	setup, of := "", agencyid.ParentWorkflowNameSQL("workflow_runs")
 	if ofRuns {
-		step = "'Workflow step' || COALESCE(' of ' || " + agencyid.StepWorkflowNameSQL("runs") + ", '')"
+		of = agencyid.StepWorkflowNameSQL("runs")
 		setup = "WHEN setup_action IS NOT NULL THEN 'Setup run by ' || COALESCE(triggered_by, '') "
 	}
 	return `(CASE ` + setup + `
 		WHEN trigger_kind = 'manual' THEN COALESCE(triggered_by, 'Manual')
 		WHEN trigger_kind = 'scheduled' THEN 'Schedule ' || COALESCE(schedule_name, '')
 		WHEN trigger_kind = 'reaction' THEN 'Reaction'
-		WHEN trigger_kind = 'workflow' THEN ` + step + `
+		WHEN trigger_kind = 'workflow' THEN 'Workflow step' || COALESCE(' of ' || ` + of + `, '')
 		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'svc:%' THEN 'Token ' || substr(triggered_by, 5)
 		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'watcher:%' THEN 'File arrival'
 		WHEN trigger_kind = 'webhook' THEN 'Token or file'

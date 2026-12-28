@@ -517,6 +517,9 @@ export interface paths {
          *     Emits a run-end activity entry carrying killedBy, with the outcome
          *     following the disposition (an unclassified `killed` still records
          *     `failure`, so the default path is unchanged).
+         *
+         *     A workflow's step stopped this way is not tried again, whatever its
+         *     retries (v2.7.3).
          */
         post: operations["killJob"];
         delete?: never;
@@ -8410,18 +8413,56 @@ export interface components {
          *     missed.
          */
         PendingRun: {
-            /** @description Always true — discriminates this 202 body from a Run. */
-            pending?: boolean;
+            /**
+             * @description Always true — discriminates this 202 body from a Run.
+             * @constant
+             */
+            pending: true;
             /** @description Pending-run id (cancellation handle). */
-            id?: string;
+            id: string;
             jobName?: string | null;
             /** @enum {string|null} */
             jobSource?: "git" | "cronomicon" | null;
             workflowName?: string | null;
             /** Format: date-time */
-            runAt?: string;
-            scheduledBy?: string;
+            runAt: string;
+            scheduledBy: string;
         };
+        /**
+         * @description A start that waits behind an active run: the job's concurrency policy is
+         *     Queue and a run of its concurrency key is active. It becomes an ordinary
+         *     Run when its turn comes, and is on GET /schedules/upcoming until then.
+         *     Past the queue's cap a start is refused instead (409 `queue_full`).
+         *     Described since v2.7.3; the answer is older.
+         */
+        QueuedRun: {
+            /**
+             * @description Always true — discriminates this 202 body from a Run.
+             * @constant
+             */
+            queued: true;
+            jobName: string;
+            /** @enum {string} */
+            jobSource?: "git" | "cronomicon";
+            /** @description What the runs ahead of it share with it. */
+            concurrencyKey: string;
+            /** @description How many starts wait on the key, this one included. */
+            queueDepth: number;
+            queuedBy: string;
+        };
+        /**
+         * @description The 202 answer to starting a job (v2.7.3; the answers themselves are
+         *     older): the Run; a PendingRun (`pending: true`) when the body carried
+         *     `runAt`; or a QueuedRun (`queued: true`) when it waits behind an active
+         *     run. A Run has neither key.
+         */
+        JobRunStart: components["schemas"]["Run"] | components["schemas"]["PendingRun"] | components["schemas"]["QueuedRun"];
+        /**
+         * @description The 202 answer to starting a workflow (v2.7.3; the answers themselves
+         *     are older): the WorkflowRun, or a PendingRun (`pending: true`) when the
+         *     body carried `runAt`. A WorkflowRun has no `pending`.
+         */
+        WorkflowRunStart: components["schemas"]["WorkflowRun"] | components["schemas"]["PendingRun"];
         /**
          * @description A first-class Schedule (A10a): a standalone named cron (+ optional env)
          *     referenceable by N jobs/workflows via scheduleRefs. source ∈ {git, cronomicon}.
@@ -9522,6 +9563,8 @@ export interface components {
             readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /** @description Whose the run is (v2.4.4, migration 1480); Global's is `global`. A link to another agency's run switches to its agency, and the Operations overview's Score names it. */
             readonly ownerAgency?: string;
+            /** @description The names of the agencies the run was made for, as they were then (a run made since 2.4.0 has one). Described since v2.7.3; ownerAgency is the id. */
+            readonly agencies?: string[];
             /**
              * @description RX — the run whose completion CAUSED this one, for a reaction-fired
              *     run; null for every other run, which is every run that existed before
@@ -9835,6 +9878,10 @@ export interface components {
             readonly triggeredBy?: string | null;
             /** @description Schedule entry that fired this workflow run; null for manual. */
             readonly scheduleName?: string | null;
+            /** @description v2.7.3: on a sub-workflow's run (triggerKind `workflow`), the workflow whose step it was, as it was called then. Absent on any other run, when the parent's run has been cleaned up, and when the parent is another agency's (possible before v2.4.2 only). */
+            readonly parentWorkflowName?: string;
+            /** @description v2.7.3: the parent's workflow run, present with parentWorkflowName. */
+            readonly parentTraceId?: string;
             /** @description Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed. */
             readonly statusReason?: string | null;
             /** @description v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null. */
@@ -9888,6 +9935,22 @@ export interface components {
             readonly ownerAgency?: string;
             /** @description 2.5.2 (OP-2) — the workflow's contact and critical flag, read now by `workflowUid`; absent when the run has no workflow uid. */
             annotation?: components["schemas"]["RunAnnotation"];
+            /** @description v2.7.3: the step at which a person stopped this run, on a failed run with no statusReason. Absent when a step ran and failed by itself (another arm of a parallel block included), when the caller may not read the step's run, once that run has been cleaned up, and on runs from before v2.7.3. */
+            readonly stoppedStep?: {
+                /**
+                 * @description A job's run that was stopped, or a sub-workflow's run that was cancelled.
+                 * @enum {string}
+                 */
+                kind: "job" | "workflow";
+                name: string;
+                /** @description Who stopped it; absent for a cancelled sub-workflow. */
+                by?: string;
+                /** @description False when it was stopped while it still waited. */
+                started: boolean;
+                /** @description The sub-workflow the step was in; absent for a step of this workflow's own. */
+                inWorkflow?: string;
+            };
+            /** @description One entry per job run, oldest first; a retried step has one per attempt. A sub-workflow step has none (see graph). */
             steps?: components["schemas"]["WorkflowRunStep"][];
             /**
              * @description The executed step graph (WB-D1 per-run snapshot) with each node's
@@ -9902,7 +9965,7 @@ export interface components {
             type?: "job" | "parallel" | "branch" | "sequence" | "workflow";
             name?: string;
             label?: string;
-            /** @description Child-run trace id for a job node (drill-in to its log). */
+            /** @description The trace id of the step's run (a sub-workflow step's: its workflow run). Of a retried step, the last attempt's (v2.7.3; the first's before). The step's own id when it has no run yet, or for a sub-workflow run the caller may not read. */
             id?: string;
             status?: components["schemas"]["RunStatus"];
             durationMs?: number | null;
@@ -9940,7 +10003,15 @@ export interface components {
             durationMs?: number | null;
             /** @description Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain. */
             detail?: string | null;
+            /** @description v2.7.3: the stored code behind detail (runner_lost); absent where there is none. */
+            detailCode?: string;
             readonly logFilePath?: string | null;
+            /** @description v2.7.3: which attempt of its step this run was, from 1. Present only where the step has more than one. */
+            attempt?: number;
+            /** @description v2.7.3: how many attempts the step has made so far; present with attempt. */
+            attempts?: number;
+            /** @description v2.7.3: who stopped this run; absent when no one did. */
+            stoppedBy?: string;
             contextSnapshot?: {
                 [key: string]: string;
             } | null;
@@ -9994,6 +10065,8 @@ export interface components {
             readonly reason?: string;
             /** @description v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept). */
             readonly note?: string;
+            /** @description v2.7.3: the stored code behind `reason` or `note` (`runner_lost`), where there is one. */
+            readonly reasonCode?: string;
             category?: string | null;
             action?: string | null;
             target?: string | null;
@@ -11898,7 +11971,7 @@ export interface components {
              * @description Null while the key is in force.
              */
             supersededAt?: string | null;
-            /** @description On in-force rows, once the runner has reported its file — whether the key is in it. Absent before any report. */
+            /** @description On in-force rows, once the runner has reported its file — whether the key is in it. Absent before any report, and where a truncated report does not show the key (it may be past the part reported). */
             presentInFile?: boolean;
         };
         KnownHostsEntry: {
@@ -13560,6 +13633,10 @@ export interface components {
                 runs24h: {
                     [key: string]: number;
                 };
+                /** @description v2.7.3 — how many of the failed runs in `runs24h` ended only because their workflow was cut off; that workflow is in `stoppedWorkflows24h` (GET /runs?endedWithWorkflow=true). */
+                endedWithWorkflow24h: number;
+                /** @description v2.7.3 — workflow runs that ended in the last 24 hours, failed with no failed job to say why (GET /workflow-runs?ownFailure=true). */
+                stoppedWorkflows24h: number;
                 /** Format: date-time */
                 nextRunAt?: string | null;
                 repository?: {
@@ -13582,6 +13659,8 @@ export interface components {
                 workflowName?: string;
                 /** @description 2.7.2 — why the run failed, in words, where it recorded a reason. */
                 reason?: string;
+                /** @description 2.7.3 — the stored code behind `reason` (`runner_lost`), where there is one. */
+                reasonCode?: string;
                 /** @description 2.5.2 (OP-1) — the job's or workflow's annotation contact; absent when it has none, and on a sync item. */
                 contact?: string;
                 /** @description 2.5.2 (OP-1) — the annotation's critical flag; absent when false. */
@@ -14499,19 +14578,19 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run accepted and queued/dispatched. */
+            /** @description The run was accepted; with runAt, or behind an active run, it waits as a pending run. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["JobRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `suppressed_by_calendar`: a freeze refused the start (since v2.5.9 the body also carries `freezes`, every freeze in force for the run's agency with the caller's `overridable` on each, and `overridable` for all; a service account's start refused by the job's own calendars carries neither). Or the concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. */
+            /** @description `suppressed_by_calendar`: a freeze refused the start (since v2.5.9 the body also carries `freezes`, every freeze in force for the run's agency with the caller's `overridable` on each, and `overridable` for all; a service account's start refused by the job's own calendars carries neither). Or the concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. Or a run of its key is active: `concurrency_conflict` under Forbid, `queue_full` under Queue once the queue is full. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15965,7 +16044,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkflowRun"];
+                    "application/json": components["schemas"]["WorkflowRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -16932,6 +17011,8 @@ export interface operations {
                  *     dispositions create, and one status alone cannot express.
                  */
                 stopped?: boolean;
+                /** @description v2.7.3: `false` leaves out the runs that were ended only because their workflow was cut off, where that workflow's own run says so (the `endedRuns` of `GET /workflow-runs?ownFailure=true`); `true` returns only those. */
+                endedWithWorkflow?: boolean;
                 user?: string;
                 /** @description Filter by the runner (UUID) that executed the run. */
                 runnerId?: string;
@@ -18238,13 +18319,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run enqueued (or parked, when the body carried `runAt`). */
+            /** @description Run enqueued (or parked, when the body carried `runAt` or an active run is ahead of it). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["JobRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -18269,8 +18350,8 @@ export interface operations {
              *     concurrency cap is full (`concurrency_cap`), a Forbid-policy run
              *     is already active (`concurrency_conflict`), the job is paused
              *     (`job_paused`), a fleet-wide working calendar suppresses today
-             *     (`suppressed_by_calendar`), or another admission gate refused
-             *     (`run_refused`).
+             *     (`suppressed_by_calendar`), a Queue-policy job's queue is full
+             *     (`queue_full`), or another admission gate refused (`run_refused`).
              *
              *     FX-C: `job_paused` is raised on the TOKEN route only. A person
              *     clicking Run in the UI may override a pause — the dialog names it
@@ -18332,15 +18413,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workflow run started. */
+            /** @description Workflow run started (or, with runAt, a PendingRun was parked). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkflowRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -18374,13 +18453,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run enqueued (or parked, when the body carried `runAt`). */
+            /** @description Run enqueued (or parked, when the body carried `runAt` or an active run is ahead of it). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["JobRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -18431,15 +18510,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workflow run started. */
+            /** @description Workflow run started (or, with runAt, a PendingRun was parked). */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkflowRunStart"];
                 };
             };
             401: components["responses"]["Unauthorized"];

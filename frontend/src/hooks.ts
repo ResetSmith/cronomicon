@@ -25,17 +25,27 @@ import { clearChoice, readChoice, readJSONChoice, writeChoice, writeJSONChoice }
 // while the request runs (no loading toggle; `refreshing` is its own flag for
 // the button's spinner) and SURFACES a failure as `error`, keeping the stale
 // data visible beneath it rather than blanking the panel.
+// Under the slowest poll that reads `stale` (30 s): at its second tick the first
+// request has waited one interval, give or take a millisecond.
+const HUNG_MS = 25_000;
+
 export function useGet<T>(
   fetcher: () => Promise<{ data?: unknown; error?: unknown }>,
   deps: unknown[] = [],
   intervalMs?: number,
 ) {
-  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean; refreshing: boolean }>({
+  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean; refreshing: boolean; stale: boolean }>({
     data: null,
     error: null,
     loading: true,
     refreshing: false,
+    // 2.7.3: the last two polls failed, or nothing has been answered for
+    // HUNG_MS, so `data` is what was so before. One failed poll is a blip and
+    // says nothing. For a view that claims
+    // something from an absence ("nothing failed"); a list just stays.
+    stale: false,
   });
+  const missedPolls = useRef(0);
   // refetch() marks the NEXT effect run as a refresh and bumps the nonce to
   // cause it. A ref, not effect-local state: the effect must be able to tell
   // "re-ran because refetch()" from "re-ran because a dep changed" (the latter
@@ -64,6 +74,7 @@ export function useGet<T>(
     lastScopeNonce.current = scope.nonce;
     const firstMode: "initial" | "refresh" = refreshRequested.current || scopeBumped ? "refresh" : "initial";
     refreshRequested.current = false;
+    let waitingSince = 0; // the first request with no answer since; 0 when none waits
     const run = (mode: "initial" | "poll" | "refresh") => {
       if (mode === "initial") setState((s) => ({ ...s, loading: true }));
       if (mode === "refresh") {
@@ -75,18 +86,26 @@ export function useGet<T>(
       // unmount, which is what stops the count leaking upward forever and
       // wedging the button in its disabled state.
       let settled = false;
+      waitingSince ||= Date.now();
       const settle = () => {
         if (settled) return;
         settled = true;
+        waitingSince = 0;
         if (mode === "refresh") scopeEnd.current();
+      };
+      const pollFailed = () => {
+        missedPolls.current += 1;
+        if (missedPolls.current === 2) setState((s) => ({ ...s, stale: true }));
       };
       fetcher()
         .then(({ data, error }) => {
           if (cancelled) return;
           // Background poll hit a request-level error: leave the last good data
           // in place rather than clearing the view on a transient blip.
-          if (mode === "poll" && error) return;
+          if (mode === "poll" && error) return pollFailed();
+          if (!error) missedPolls.current = 0;
           setState((s) => ({
+            stale: error ? s.stale : false, // a refresh that fails leaves the old data, as old as it was
             // On a failed refresh the last good data stays (the ?? falls back to
             // it); an initial failure clears to null exactly as before.
             data: (data as T) ?? (mode === "refresh" ? s.data : null),
@@ -101,8 +120,10 @@ export function useGet<T>(
           // aborted, parse failure). Surface it on initial load AND on refresh
           // — the operator asked for the refresh and is watching; only a
           // background poll swallows it (keep the last good data).
-          if (cancelled || mode === "poll") return;
+          if (cancelled) return;
+          if (mode === "poll") return pollFailed();
           setState((s) => ({
+            ...s,
             data: mode === "refresh" ? s.data : null,
             error: errMsg(e),
             loading: false,
@@ -114,7 +135,12 @@ export function useGet<T>(
     run(firstMode);
     let timer: ReturnType<typeof setInterval> | undefined;
     if (intervalMs && intervalMs > 0) {
-      timer = setInterval(() => run("poll"), intervalMs);
+      timer = setInterval(() => {
+        // Requests have no timeout: a server that takes them and never answers
+        // fails none of them.
+        if (waitingSince && Date.now() - waitingSince > HUNG_MS) setState((s) => ({ ...s, stale: true }));
+        run("poll");
+      }, intervalMs);
     }
     return () => {
       cancelled = true;

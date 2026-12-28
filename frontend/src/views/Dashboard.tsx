@@ -69,8 +69,6 @@ interface StoppedWorkflow {
   completedAt?: string | null;
   statusReason?: string | null;
   statusReasonText?: string;
-  /** The runs that were ended with it, whose rows it stands for. */
-  endedRuns?: string[];
 }
 
 /** A row of Recent errors: a job by its failed and warned runs, or a workflow
@@ -155,14 +153,28 @@ function AgencyDashboard() {
     [],
     () => true,
   );
-  // pageSize 20, not 1: this feed serves the banner (latest row), the stat tile
-  // (totalItems) AND the Current Status list, which names every job that failed
-  // — the "+6 more" the banner truncates is exactly what that box exists to show.
+  // The Failed (24h) tile: every failed run, as the list it opens shows.
+  const failedCountQ = useLiveGet<unknown>(
+    () =>
+      api.GET("/runs", {
+        params: {
+          query: { status: "danger", kind: "job", from: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), pageSize: 1 },
+        },
+      }),
+    [],
+    () => true,
+  );
+  // The strip's count and the Current Status list, which names every job that
+  // failed. A step's run ended only because its workflow was cut off, a
+  // sub-workflow's included, is not among them: the workflow's row says it
+  // (stoppedQ). A step that failed by itself is, as it has its own alert. The
+  // server leaves them out (2.7.3): taken from one page here, a restart that
+  // cut off more than a page of runs had the rest counted twice.
   const failedQ = useLiveGet<unknown>(
     () =>
       api.GET("/runs", {
         params: {
-          query: { status: "danger", kind: "job", from: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), pageSize: 20 },
+          query: { status: "danger", kind: "job", endedWithWorkflow: false, from: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), pageSize: 20 },
         },
       }),
     [],
@@ -304,14 +316,18 @@ function AgencyDashboard() {
   const failedPage = paged<Run>(failedQ.data);
   const failedRuns = failedPage.items;
   const failedCount = failedPage.totalItems;
+  // Never fewer than the strip counts beside it, which is another request's.
+  const failedTile = Math.max(paged<Run>(failedCountQ.data).totalItems, failedCount);
   const warnedPage = paged<Run>(warnedQ.data);
   const warnedRuns = warnedPage.items;
   const warnedCount = warnedPage.totalItems;
   const stoppedPage = paged<StoppedWorkflow>(stoppedQ.data);
   const stoppedWorkflows = stoppedPage.items;
   const stoppedCount = stoppedPage.totalItems;
-  // "Nothing has failed" is said only when all three have answered.
-  const verdictKnown = !!failedQ.data && !!warnedQ.data && !!stoppedQ.data;
+  // "Nothing has failed" is said only when all three have answered, and still
+  // do: the runs a restart cut off are in the stopped workflows' answer alone,
+  // so an old one of those beside a new one of the failures would hide them.
+  const verdictKnown = [failedQ, warnedQ, stoppedQ].every((x) => !!x.data && !x.stale);
   // Until each has answered or failed the strip waits: drawn from the first
   // answer, one that was dismissed came back for a moment on every visit.
   const verdictReady = [failedQ, warnedQ, stoppedQ].every((x) => !!x.data || !!x.error);
@@ -322,14 +338,6 @@ function AgencyDashboard() {
   // in words. This folds the failure/warning feeds per JOB — a flapping job is
   // one row with a count, not seven identical rows — worst outcome wins, latest
   // occurrence shown. Failures sort before warnings, then by recency.
-  // A step's run ended only because its workflow was cut off, a sub-workflow's
-  // included: the workflow's row says it. A step that failed by itself keeps its
-  // own, as it has its own alert.
-  const own = useMemo(() => {
-    const ended = new Set(stoppedWorkflows.flatMap((w) => w.endedRuns ?? []));
-    return failedRuns.filter((r) => !r.traceId || !ended.has(r.traceId));
-  }, [failedRuns, stoppedWorkflows]);
-  const ownFailedCount = failedCount - (failedRuns.length - own.length);
   const attention = useMemo(() => {
     const byJob = new Map<string, AttentionItem>();
     const fold = (list: Run[], status: string) => {
@@ -353,7 +361,7 @@ function AgencyDashboard() {
       }
     };
     // Failures fold first so a job that failed AND warned reads as failed.
-    fold(own, "danger");
+    fold(failedRuns, "danger");
     fold(warnedRuns, "warning");
     // Newest first, failures and warnings together, as inWorkflow reads them.
     const at = (r: Run) => Date.parse(r.completedAt ?? r.startedAt ?? "") || 0;
@@ -377,7 +385,7 @@ function AgencyDashboard() {
     return [...byJob.values(), ...byWorkflow.values()].sort((a, b) =>
       a.status === b.status ? (b.latestAt ?? 0) - (a.latestAt ?? 0) : a.status === "danger" ? -1 : 1,
     );
-  }, [own, warnedRuns, stoppedWorkflows]);
+  }, [failedRuns, warnedRuns, stoppedWorkflows]);
   const stoppedNames = attention.filter((a) => a.stopped).length;
   // ── Dismissing the verdict strip ──
   // The strip can be silenced, but ONLY for the situation it is currently
@@ -463,7 +471,7 @@ function AgencyDashboard() {
           <Verdict
             jobCount={jobs.length}
             attentionCount={attention.length}
-            failedCount={ownFailedCount}
+            failedCount={failedCount}
             warnedCount={warnedCount}
             runningCount={runningCount}
             stoppedNames={stoppedNames}
@@ -505,9 +513,9 @@ function AgencyDashboard() {
               <div style={{ display: "flex", width: 190 }}>
                 <StatTile
                   label="Failed (24h)"
-                  value={String(failedCount)}
-                  color={failedCount > 0 ? c.danger : c.textMuted}
-                  tint={failedCount > 0 ? c.dangerBg : undefined}
+                  value={failedCountQ.data || failedTile > 0 ? String(failedTile) : "–"}
+                  color={failedTile > 0 ? c.danger : c.textMuted}
+                  tint={failedTile > 0 ? c.dangerBg : undefined}
                 />
               </div>
             </ClickableTile>
@@ -648,7 +656,7 @@ function AgencyDashboard() {
                   <span style={eyebrow}>Recent errors</span>
                   <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
                     {[
-                      ownFailedCount > 0 ? `${ownFailedCount} failed` : "",
+                      failedCount > 0 ? `${failedCount} failed` : "",
                       warnedCount > 0 ? `${warnedCount} with warnings` : "",
                       stoppedCount > 0 ? `${count(stoppedCount, "workflow run")} stopped` : "",
                     ].filter(Boolean).join(" · ")}

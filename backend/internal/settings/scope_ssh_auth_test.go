@@ -61,7 +61,7 @@ func TestSC3_TheScopesSwitch(t *testing.T) {
 	if !errors.As(err, &ungranted) || strings.Join(ungranted.Runners, ",") != "agent-1" {
 		t.Fatalf("a bound runner with no grant: %v", err)
 	}
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "alice"); err != nil {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	sc, err := SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
@@ -155,7 +155,7 @@ func TestSC3_TheReviewOfSC3c(t *testing.T) {
 	if _, err := SetScopeRunners(f.ctx, f.pool, "sc-a", []string{localRunnerIDForTest(t, f)}, "root", nil); !errors.As(err, &ungranted) {
 		t.Errorf("the local runner: %v", err)
 	}
-	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "root"); err != nil {
+	if _, err := setRunnerCertGrants(f.ctx, f.pool, "rn-1", "", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "root"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := SetScopeRunners(f.ctx, f.pool, "sc-a", []string{"rn-1"}, "root", nil); err != nil {

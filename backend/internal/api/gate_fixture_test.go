@@ -95,7 +95,7 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	t.Cleanup(func() { _ = pool.Close() })
+	t.Cleanup(func() { api.ClosePool(t, pool) })
 	if err := db.Migrate(pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

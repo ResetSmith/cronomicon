@@ -56,7 +56,7 @@ func TestSM3_AnAgencyReadsItsAWSStore(t *testing.T) {
 	if err != nil || open[aws.CredAccessKeyID] != "AKIDTEST" {
 		t.Fatalf("stored credential = %v, %v", open, err)
 	}
-	vals, err := secrets.RedactionValues(f.ctx, f.pool, f.cfg)
+	vals, _, err := secrets.RedactionReport(f.ctx, f.pool, f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

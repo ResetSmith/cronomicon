@@ -52,3 +52,13 @@ func TestMakeUndumpable(t *testing.T) {
 		t.Fatalf("child: %v, output %q", err, out)
 	}
 }
+
+// dumpable reads the flag back.
+func dumpable() (int, error) {
+	const prGetDumpable = 3 // linux/prctl.h
+	r, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, prGetDumpable, 0, 0)
+	if e != 0 {
+		return 0, e
+	}
+	return int(r), nil
+}

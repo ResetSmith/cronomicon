@@ -56,7 +56,7 @@ func Migrate(pool *sql.DB) error {
 }
 
 // MigrateTo brings the schema to exactly `version`, up or down. Nothing in the
-// server calls it. It exists for what must be exercised against an OLDER
+// server calls it; `deadcode` lists it when run without the tests, and it stays. It exists for what must be exercised against an OLDER
 // schema than the current one: a test that seeds a database at the previous
 // schema and then reads or upgrades it — the migration tests here, and the
 // pre-upgrade report in internal/preflight, which reads the previous

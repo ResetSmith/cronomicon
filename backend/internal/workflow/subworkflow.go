@@ -56,7 +56,8 @@ import (
 //	               workflow's own step jobs.
 //	retries        The STEP's, applied to the child run as a unit: a failed
 //	               child is re-triggered whole. Its internal steps' own retries
-//	               have already been exhausted inside it.
+//	               have already been exhausted inside it. Not re-triggered
+//	               once a person stopped something in it (2.7.3).
 //	cancel         PROPAGATES parent → child, recursively (see CancelTree).
 //	reaction depth INHERITED unchanged, like a job step's — the hop was the
 //	               reaction that started the parent.
@@ -80,7 +81,7 @@ func (e *Engine) runWorkflowStep(
 ) (string, string, map[string]string) {
 	retries, backoff, _ := effectiveRetry(step, jobDef{})
 	status, childID := e.runChildWorkflowOnce(ctx, parentTraceID, parentName, step, actor, inputEnv)
-	for attempt := 1; attempt <= retries && status == "danger"; attempt++ {
+	for attempt := 1; attempt <= retries && status == "danger" && !e.stoppedByAPerson(ctx, childID); attempt++ {
 		if ctx.Err() != nil {
 			break
 		}

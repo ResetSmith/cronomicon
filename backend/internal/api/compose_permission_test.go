@@ -41,7 +41,7 @@ func composeRBACServer(t *testing.T) (http.Handler, *sql.DB) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	t.Cleanup(func() { pool.Close() })
+	t.Cleanup(func() { api.ClosePool(t, pool) })
 	if err := db.Migrate(pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -132,7 +132,7 @@ func composeJobID(t *testing.T, pool *sql.DB, name string) string {
 }
 
 // TestComposeIsGrantableWithoutAdmin — the headline of AF-2. A non-admin holding
-// the compose permission may author, which RequireRole("admin") made impossible.
+// the compose permission may author, which a check of the role admin made impossible.
 func TestComposeIsGrantableWithoutAdmin(t *testing.T) {
 	h, _ := composeRBACServer(t)
 

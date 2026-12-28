@@ -172,23 +172,21 @@ func TestSpecModeAndValidation(t *testing.T) {
 	}
 }
 
-// A cron spec must behave exactly as the Phase 1 windowed path did — Phase 2
-// routes every mode through ParseSpec, so this pins that the refactor changed
-// no cron timing.
-func TestParseSpecCronMatchesWindowedProjection(t *testing.T) {
+// A cron spec in a window fires at the expression's own times, from the window's
+// start on.
+func TestParseSpecCronFiresFromTheWindowStart(t *testing.T) {
 	now := mustTime(t, "2026-08-01T00:00:00Z")
 	start := mustTime(t, "2026-08-05T00:00:00Z")
 	horizon := now.Add(30 * 24 * time.Hour)
 	win := NewWindow(new(start), nil)
 
 	viaSpec := NextNSpec(Spec{Cron: "0 12 * * *", Window: win}, now, horizon, 5, time.UTC)
-	viaWindow := NextNWindowed("0 12 * * *", now, horizon, 5, time.UTC, win)
-	if len(viaSpec) != len(viaWindow) {
-		t.Fatalf("spec path gave %d fires, windowed path %d", len(viaSpec), len(viaWindow))
+	if len(viaSpec) != 5 {
+		t.Fatalf("got %d fires, want 5", len(viaSpec))
 	}
-	for i := range viaSpec {
-		if !viaSpec[i].Equal(viaWindow[i]) {
-			t.Errorf("fire %d: spec %v vs windowed %v", i, viaSpec[i], viaWindow[i])
+	for i, got := range viaSpec {
+		if want := start.Add(time.Duration(i)*24*time.Hour + 12*time.Hour); !got.Equal(want) {
+			t.Errorf("fire %d: %v, want %v", i, got, want)
 		}
 	}
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // Service implements CRUD + envelope encryption for the secrets table (S14).
-// It also exposes RedactionValues for B4 log-ingest redaction (S7).
+// It also exposes RedactionReport for B4 log-ingest redaction (S7).
 type Service struct {
 	db     *sql.DB
 	cfg    *config.Config
@@ -397,17 +397,6 @@ func (s *Service) Reveal(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("decrypt secret: %w", err)
 	}
 	return string(plain), nil
-}
-
-// RedactionValues returns the decrypted plaintext values for all stored-source
-// secrets, stored SSH key credentials (ssh_credentials, SK.14), AND the
-// encrypted settings columns (EncryptedSettingsColumns), to be used at log
-// ingest for redaction (S7). It is RedactionReport without the count.
-//
-// IMPORTANT: never log or persist the returned values (S7).
-func RedactionValues(ctx context.Context, database *sql.DB, cfg *config.Config) ([]string, error) {
-	values, _, err := RedactionReport(ctx, database, cfg)
-	return values, err
 }
 
 // LockReveal makes a secret unrevealable (2.5.1 SG-19): one way, idempotent.

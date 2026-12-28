@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 import { useGet } from "./hooks";
@@ -101,5 +101,74 @@ describe("useGet — refetch (EP-2)", () => {
     await waitFor(() => expect(result.current.error).toContain("down"));
     expect(result.current.data).toBeNull();
     expect(result.current.loading).toBe(false);
+  });
+});
+
+// 2.7.3: a view that claims something from an absence ("nothing failed") must
+// know when its answers have stopped. A server that is down REJECTS the
+// request; one that is ill answers with an error. Both count.
+describe("useGet — stale after two missed polls", () => {
+  it.each([
+    ["rejects", () => Promise.reject(new Error("down"))],
+    ["answers with an error", () => Promise.resolve({ error: { message: "ill" } })],
+  ])("when the server %s", async (_, fail) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let answer: () => Promise<{ data?: unknown; error?: unknown }> = () => Promise.resolve({ data: "v1" });
+      const { result } = renderHook(() => useGet<string>(() => answer(), [], 1000));
+      const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      await act(async () => {}); // the first answer (waitFor's own interval is the faked one)
+      expect(result.current.data).toBe("v1");
+      answer = fail;
+      await poll();
+      expect(result.current.stale).toBe(false);
+      await poll();
+      expect(result.current).toMatchObject({ stale: true, data: "v1", error: null, loading: false });
+      answer = () => Promise.resolve({ data: "v2" });
+      await poll();
+      expect(result.current).toMatchObject({ stale: false, data: "v2" });
+      answer = fail; // counted afresh
+      await poll();
+      expect(result.current.stale).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [4000, 28_000, 32_000],
+    [30_000, 30_000, 60_000], // All agencies: at its second tick, not by chance its third
+  ])("when the server takes the requests and answers none, asked every %i ms", async (every, before, after) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      const { fetcher, pending } = manualFetcher();
+      const { result } = renderHook(() => useGet<string>(fetcher, [], every));
+      await act(async () => pending[0].resolve({ data: "v1" }));
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await wait(before);
+      expect(result.current.stale).toBe(false); // slow, so far
+      await wait(after - before);
+      expect(result.current).toMatchObject({ stale: true, data: "v1" });
+      await act(async () => pending[pending.length - 1].resolve({ data: "v2" }));
+      expect(result.current).toMatchObject({ stale: false, data: "v2" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("and a refresh that is answered with an error leaves it so", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let answer: () => Promise<{ data?: unknown; error?: unknown }> = () => Promise.resolve({ data: "v1" });
+      const { result } = renderHook(() => useGet<string>(() => answer(), [], 1000));
+      await act(async () => {});
+      answer = () => Promise.resolve({ error: { message: "ill" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(result.current.stale).toBe(true);
+      await act(async () => result.current.refetch());
+      expect(result.current).toMatchObject({ stale: true, data: "v1", error: "ill" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -18,7 +18,8 @@ import { CreateFirstAgencyCard } from "./FirstAgency";
 import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
 import { GLOBAL_AGENCY } from "../../globalName";
 import { inWorkflow } from "../../components/runVocabulary";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
+import { Reason } from "../../components/Reason";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5, OP-21 to OP-26; the
 // Operations overview of 2.4.4 F3 until then). One page across every agency,
@@ -40,6 +41,9 @@ type OverviewAgency = {
   workflows: number;
   pausedWorkflows: number;
   runs24h: Record<string, number>;
+  /** 2.7.3: the failed runs a stopped workflow stands for, and those workflows. */
+  endedWithWorkflow24h?: number;
+  stoppedWorkflows24h?: number;
   nextRunAt?: string | null;
   repository?: { status?: string | null; syncedAt?: string | null } | null;
   openNotices: number;
@@ -55,6 +59,8 @@ type AttentionItem = {
   workflowName?: string;
   /** Why the run failed, in words, where it recorded it (P12-5). */
   reason?: string;
+  /** 2.7.3: the stored code behind it, where there is one. */
+  reasonCode?: string;
   // Who to call (2.5.2 OP-1): the job's or workflow's annotation.
   contact?: string;
   critical?: boolean;
@@ -322,7 +328,8 @@ function OverviewScore() {
 /**
  * AllAgenciesStrip — the status strip (OP-22), as an agency's Dashboard has
  * one: how many items need attention and how many nobody has acknowledged,
- * with the day's failures and warnings; it scrolls to Needs attention, and
+ * with the day's failures, warnings and stopped workflows, counted as there
+ * (2.7.3: a run a cut-off workflow took with it is not counted beside it); it scrolls to Needs attention, and
  * dismissing it holds until the situation changes. Quiet when nothing does.
  */
 function AllAgenciesStrip({
@@ -330,17 +337,22 @@ function AllAgenciesStrip({
   unacked,
   failed,
   warned,
+  stopped,
   agencies,
+  asOf,
   onShow,
 }: {
   total: number;
   unacked: number;
   failed: number;
   warned: number;
+  stopped: number;
   agencies: number;
+  /** Set when the page is no longer answered: when what it holds was read (2.7.3). */
+  asOf?: string;
   onShow: () => void;
 }) {
-  const situation = `${total}/${unacked}/${failed}/${warned}`;
+  const situation = `${total}/${unacked}/${failed}/${warned}/${stopped}`;
   const [dismissed, setDismissed] = useState<string | null>(null);
   const shell: CSSProperties = {
     display: "flex",
@@ -354,6 +366,14 @@ function AllAgenciesStrip({
     background: c.panel,
     fontSize: c.fontBody,
   };
+  if (total === 0 && asOf) {
+    return (
+      <div aria-label="Status" style={shell}>
+        <span style={{ fontWeight: 600, color: c.text }}>Could not check what needs attention.</span>
+        <span style={{ fontSize: c.fontSm, color: c.textSec }}>Nothing did at {when(asOf)}. This page keeps trying.</span>
+      </div>
+    );
+  }
   if (total === 0) {
     return (
       <div aria-label="Status" style={shell}>
@@ -363,7 +383,7 @@ function AllAgenciesStrip({
     );
   }
   if (dismissed === situation) return null;
-  const parts = [failed > 0 ? `${failed} failed` : "", warned > 0 ? `${warned} warned` : ""].filter(Boolean);
+  const parts = [failed > 0 ? `${failed} failed` : "", warned > 0 ? `${warned} warned` : "", stopped > 0 ? `${count(stopped, "workflow run")} stopped` : ""].filter(Boolean);
   return (
     <div aria-label="Status" style={{ ...shell, border: `1px solid ${c.danger}`, background: c.dangerBg }}>
       <button
@@ -375,6 +395,7 @@ function AllAgenciesStrip({
           {total} item{byCount(total, "", "s")} need{byCount(total, "s", "")} attention, {unacked} not yet acknowledged.
         </span>
         {parts.length > 0 && <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>}
+        {asOf && <span style={{ fontSize: c.fontSm, color: c.textSec }}>Could not check since {when(asOf)}.</span>}
       </button>
       <button
         onClick={() => setDismissed(situation)}
@@ -449,9 +470,11 @@ export function AllAgenciesDashboard() {
       <AllAgenciesStrip
         total={data.attentionTotal}
         unacked={data.attention.length - ackedCount}
-        failed={failed24h}
+        failed={failed24h - sum((a) => a.endedWithWorkflow24h ?? 0)}
         warned={warned24h}
+        stopped={sum((a) => a.stoppedWorkflows24h ?? 0)}
         agencies={data.agencies.length}
+        asOf={q.stale ? data.generatedAt : undefined}
         onShow={showAttention}
       />
 
@@ -485,6 +508,7 @@ export function AllAgenciesDashboard() {
       <div ref={attentionRef}>
         <NeedsAttention
           data={data}
+          stale={q.stale}
           shown={shown}
           ackedCount={ackedCount}
           unackedOnly={unackedOnly}
@@ -599,6 +623,7 @@ export function AllAgenciesDashboard() {
 /** Needs attention (OP-20, OP-22): what needs a person, with who to call and who has it in hand. */
 function NeedsAttention({
   data,
+  stale,
   shown,
   ackedCount,
   unackedOnly,
@@ -612,6 +637,8 @@ function NeedsAttention({
   link,
 }: {
   data: OverviewData;
+  /** The page is no longer answered (useGet): an empty list is not a claim. */
+  stale: boolean;
   shown: AttentionItem[];
   ackedCount: number;
   unackedOnly: boolean;
@@ -642,7 +669,7 @@ function NeedsAttention({
     >
       {shown.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
-          {data.attention.length === 0 ? "Nothing needs attention." : "Everything listed is acknowledged."}
+          {data.attention.length === 0 ? (stale ? `Nothing did at ${when(data.generatedAt)}; it could not be checked since.` : "Nothing needs attention.") : "Everything listed is acknowledged."}
         </div>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -670,7 +697,7 @@ function NeedsAttention({
                       <CriticalChip />
                     </span>
                   )}
-                  {it.reason && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}>{it.reason}</div>}
+                  {it.reason && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}><Reason stored={it.reasonCode ?? it.reason} text={it.reason} /></div>}
                   {/* OP-11 — a new failure is a new item; say it has history. */}
                   {it.previousAck && (
                     <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 3 }}>
